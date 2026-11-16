@@ -1,0 +1,13 @@
+Design a complete Linux single-board computer around the Rockchip RV1106G3, from the first schematic sheet to fabrication files, in KiCad.
+
+We walk through every block of the schematic (USB-C power input, four TLV62569 buck converters and their power sequencing, SoC decoupling, ZQ/REXT, crystal, SPI NAND boot, microSD, 10/100 Ethernet with a MagJack, MIPI CSI camera, GPIO), then the 4-layer stackup, net classes and the fine-pitch escape rule, floorplanning, placement, critical-first routing, differential pairs with matched vias and lengths, copper pours on all layers, stitching, DFM finishing, DRC and fabrication outputs.
+
+Board: 65 x 50 mm, 4 layers, 1.6 mm, 137 parts, 374 vias. KiCad DRC: 0 errors / 0 warnings / 0 unconnected.
+The board has NOT been fabricated or tested yet. Verify the QFN-128 land pattern and the power sequencing on real hardware before relying on it.
+
+Full KiCad project, schematics, Gerbers and renders (open source):
+https://github.com/nikhilrayaprolu/kicad-mcp/tree/main/designs/rv1106-sbc
+
+Narration: Kokoro TTS (open-weight model). Visuals: KiCad renders and schematics of this design.
+
+Chapters

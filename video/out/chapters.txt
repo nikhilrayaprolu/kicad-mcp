@@ -1,0 +1,21 @@
+0:00 Intro
+0:24 What we are building
+0:57 Why the RV1106G3
+2:15 Block diagram
+2:44 Schematic: power input
+3:18 Schematic: buck regulators
+4:11 Schematic: power sequencing
+4:46 Schematic: SoC support
+5:38 Schematic: storage
+6:12 Schematic: Ethernet & camera
+7:35 Board setup: stackup & rules
+8:46 Floorplan
+9:19 Placement
+10:43 Routing: critical nets first
+11:07 Routing: differential pairs
+12:01 Routing: power and bulk
+12:51 Copper pours on every layer
+14:05 Finishing for manufacturing
+14:27 Verification
+14:53 Fabrication outputs
+15:19 Recap

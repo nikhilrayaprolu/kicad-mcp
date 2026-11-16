@@ -32,6 +32,8 @@ See [`docs/EVALUATION.md`](docs/EVALUATION.md).
 
 ## Gallery: the RV1106 example, generated end to end through the MCP tools
 
+**Video walkthrough (15:54):** [`video/out/rv1106_sbc_pcb_design.mp4`](video/out/rv1106_sbc_pcb_design.mp4) explains how this board was designed: schematic, placement and 4-layer layout. Captions, chapters and the generator are in [`video/`](video/).
+
 | PCB, top (3D) | PCB, bottom (3D): decoupling and crystal under the SoC |
 |---|---|
 | ![top](docs/images/pcb_3d_top.png) | ![bottom](docs/images/pcb_3d_bottom.png) |

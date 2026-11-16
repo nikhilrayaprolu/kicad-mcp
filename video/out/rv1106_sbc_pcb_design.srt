@@ -1,0 +1,987 @@
+1
+00:00:00,150 --> 00:00:05,605
+In this video we design a complete Linux single board computer around the Rockchip
+
+2
+00:00:05,605 --> 00:00:09,598
+RV1106, from the first schematic sheet to fabrication files.
+
+3
+00:00:10,164 --> 00:00:14,881
+We'll walk through every block of the schematic, explain why each part is there,
+
+4
+00:00:14,881 --> 00:00:19,716
+then place and route a four layer board the way an experienced PCB designer would,
+
+5
+00:00:19,716 --> 00:00:23,785
+and finish with copper pours, verification and manufacturing outputs.
+
+6
+00:00:24,853 --> 00:00:29,387
+The board is sixty five by fifty millimetres, four copper layers, one point six
+
+7
+00:00:29,387 --> 00:00:32,774
+millimetres thick, with one hundred and thirty seven parts.
+
+8
+00:00:33,332 --> 00:00:38,174
+Power and USB two device mode come in through a single USB-C connector.
+
+9
+00:00:38,674 --> 00:00:44,093
+There is 10/100 Ethernet on an RJ45 jack with built in magnetics.
+
+10
+00:00:44,593 --> 00:00:50,310
+It boots from a one gigabit SPI NAND flash, with a micro SD slot for extra storage.
+
+11
+00:00:50,810 --> 00:00:56,160
+And it has a two lane MIPI camera connector, a debug UART header and a two by ten
+
+12
+00:00:56,160 --> 00:00:56,952
+GPIO header.
+
+13
+00:00:57,968 --> 00:01:04,167
+The heart of the board is the RV1106 G3: an ARM Cortex-A7 with a small RISC-V
+
+14
+00:01:04,167 --> 00:01:08,192
+microcontroller and a one TOPS neural accelerator.
+
+15
+00:01:08,772 --> 00:01:13,965
+The key feature for a small board is that two hundred and fifty six megabytes of
+
+16
+00:01:13,965 --> 00:01:16,302
+DDR3L memory sit inside the package.
+
+17
+00:01:16,867 --> 00:01:19,821
+That means there is no external DDR bus to route.
+
+18
+00:01:19,821 --> 00:01:24,163
+That's the hardest part of most Linux boards, and here it's simply gone.
+
+19
+00:01:24,663 --> 00:01:29,942
+The catch is the package: a twelve millimetre QFN with one hundred and twenty eight
+
+20
+00:01:29,942 --> 00:01:35,031
+pins at zero point three five millimetre pitch, plus a large exposed ground pad.
+
+21
+00:01:35,595 --> 00:01:40,602
+It also integrates the Ethernet PHY, USB two and the MIPI camera receiver, which
+
+22
+00:01:40,602 --> 00:01:42,167
+keeps the part count low.
+
+23
+00:01:43,180 --> 00:01:46,158
+Before drawing anything, an expert collects facts.
+
+24
+00:01:46,158 --> 00:01:50,625
+Extract the pin table from the datasheet and record the page for every pin.
+
+25
+00:01:51,125 --> 00:01:55,688
+Write down the allowed voltage range of every power pin, and which IO bank runs at
+
+26
+00:01:55,688 --> 00:01:56,467
+which voltage.
+
+27
+00:01:57,022 --> 00:02:02,153
+Then study a working reference design to copy proven details: decoupling counts, the
+
+28
+00:02:02,153 --> 00:02:06,796
+ZQ resistor, crystal loading, reset and boot straps, and the power up order.
+
+29
+00:02:07,357 --> 00:02:12,274
+Anything you can't confirm, such as the land pattern for this QFN, gets flagged as
+
+30
+00:02:12,274 --> 00:02:14,913
+unverified so it is checked before ordering.
+
+31
+00:02:15,923 --> 00:02:17,986
+Here is the system at a glance.
+
+32
+00:02:17,986 --> 00:02:23,310
+Five volts from USB-C passes through a Schottky diode to become the system rail,
+
+33
+00:02:23,310 --> 00:02:23,643
+VSYS.
+
+34
+00:02:24,210 --> 00:02:29,223
+Four identical buck converters make zero point nine volts for the core, one point
+
+35
+00:02:29,223 --> 00:02:34,174
+three five volts for the DDR, one point eight volts and three point three volts.
+
+36
+00:02:34,736 --> 00:02:39,575
+Around the SoC sit the boot flash, the SD card, the Ethernet jack, the camera
+
+37
+00:02:39,575 --> 00:02:41,209
+connector and the headers.
+
+38
+00:02:41,209 --> 00:02:43,911
+Each block becomes its own schematic sheet.
+
+39
+00:02:44,924 --> 00:02:50,189
+On the USB-C connector, each CC pin gets a five point one kilo ohm pull down.
+
+40
+00:02:50,189 --> 00:02:55,249
+This identifies the board as a sink, so a charger will turn on five volts.
+
+41
+00:02:55,749 --> 00:03:01,505
+A USB L C six array clamps electrostatic discharge on the data lines, right at the
+
+42
+00:03:01,505 --> 00:03:02,207
+connector.
+
+43
+00:03:02,777 --> 00:03:07,758
+A two amp Schottky diode feeds VSYS, so the board can't back feed the host, and
+
+44
+00:03:07,758 --> 00:03:09,839
+other sources can share the rail.
+
+45
+00:03:10,402 --> 00:03:15,801
+A ten k and eighteen k divider scales VBUS down to a safe level, so the SoC can
+
+46
+00:03:15,801 --> 00:03:18,056
+detect when a cable is connected.
+
+47
+00:03:19,075 --> 00:03:25,744
+Each rail uses a TI TLV62569: a two amp synchronous buck switching at one point five
+
+48
+00:03:25,744 --> 00:03:29,555
+megahertz, with a zero point six volt reference.
+
+49
+00:03:30,135 --> 00:03:35,674
+The output is set by the feedback divider: zero point six volts times one plus R top
+
+50
+00:03:35,674 --> 00:03:36,597
+over R bottom.
+
+51
+00:03:37,163 --> 00:03:42,339
+With one hundred k on the bottom, forty nine point nine k gives zero point nine
+
+52
+00:03:42,339 --> 00:03:47,777
+volts, one twenty four k gives the DDR3L rail, two hundred k gives one point eight,
+
+53
+00:03:47,777 --> 00:03:50,856
+and four fifty three k gives three point three.
+
+54
+00:03:51,487 --> 00:03:56,684
+Every cell has ten micro farads at the input, twenty two at the output, a one or two
+
+55
+00:03:56,684 --> 00:04:01,757
+point two micro henry inductor, and a twenty two pico farad feed forward capacitor
+
+56
+00:04:01,757 --> 00:04:03,736
+for a faster transient response.
+
+57
+00:04:04,360 --> 00:04:09,234
+Using the same cell four times means one validated layout, one set of parts, and
+
+58
+00:04:09,234 --> 00:04:10,209
+fewer surprises.
+
+59
+00:04:11,219 --> 00:04:13,849
+Rockchip parts expect the core rail first.
+
+60
+00:04:13,849 --> 00:04:18,982
+The zero point nine volt buck has its enable pulled straight to VSYS, so it starts
+
+61
+00:04:18,982 --> 00:04:19,733
+immediately.
+
+62
+00:04:20,295 --> 00:04:25,363
+The DDR and one point eight volt bucks share one enable net, delayed by a one
+
+63
+00:04:25,363 --> 00:04:30,693
+hundred k resistor and one hundred nano farad capacitor, a time constant of about
+
+64
+00:04:30,693 --> 00:04:31,812
+ten milliseconds.
+
+65
+00:04:32,444 --> 00:04:37,103
+Three point three volts comes last, behind a two hundred k and one micro farad
+
+66
+00:04:37,103 --> 00:04:37,461
+delay.
+
+67
+00:04:38,021 --> 00:04:42,680
+These delays follow the reference design, but always confirm the real ramp order
+
+68
+00:04:42,680 --> 00:04:45,301
+with an oscilloscope on the first prototypes.
+
+69
+00:04:46,310 --> 00:04:51,583
+Around the SoC, every power pin gets a one hundred nano farad capacitor, and every
+
+70
+00:04:51,583 --> 00:04:55,056
+rail gets one to ten micro farads of bulk capacitance.
+
+71
+00:04:55,620 --> 00:05:01,238
+Ferrite beads filter the noisy digital rails into the PLL, audio codec and Ethernet
+
+72
+00:05:01,238 --> 00:05:02,321
+analog supplies.
+
+73
+00:05:02,321 --> 00:05:06,518
+The MIPI supply gets a one ohm resistor and its own capacitor.
+
+74
+00:05:07,086 --> 00:05:13,134
+Two precision resistors matter: two hundred and forty ohms on DRAM_ZQ calibrates the
+
+75
+00:05:13,134 --> 00:05:18,533
+internal DDR drivers, and six point zero four k sets the Ethernet PHY bias.
+
+76
+00:05:19,105 --> 00:05:24,365
+A twenty four megahertz crystal with eighteen pico farad load capacitors, a twenty
+
+77
+00:05:24,365 --> 00:05:29,047
+two ohm series resistor to limit drive, and a one mega ohm bias resistor.
+
+78
+00:05:29,611 --> 00:05:31,863
+Reset has an RC delay and a button.
+
+79
+00:05:31,863 --> 00:05:37,010
+A second button pulls the recovery strap, so a blank board can always be flashed
+
+80
+00:05:37,010 --> 00:05:37,589
+over USB.
+
+81
+00:05:38,603 --> 00:05:44,854
+Boot storage is a Winbond one gigabit SPI NAND flash on the SoC's F SPI port.
+
+82
+00:05:45,354 --> 00:05:50,423
+The IO two and IO three lines double as write protect and hold, so ten k pull ups
+
+83
+00:05:50,423 --> 00:05:52,801
+keep them inactive in single bit mode.
+
+84
+00:05:53,364 --> 00:05:58,476
+Both the flash clock and the SD clock get a twenty two ohm series resistor near the
+
+85
+00:05:58,476 --> 00:05:58,907
+driver.
+
+86
+00:05:58,907 --> 00:06:02,049
+It damps ringing on the fastest edges on the board.
+
+87
+00:06:02,610 --> 00:06:08,549
+The micro SD card sits on SDMMC0 with its own local bulk and bypass capacitors,
+
+88
+00:06:08,549 --> 00:06:12,007
+because card insertion causes a current surge.
+
+89
+00:06:13,032 --> 00:06:17,437
+The internal Ethernet PHY connects directly to a MagJack, which contains the
+
+90
+00:06:17,437 --> 00:06:19,524
+transformers and common mode chokes.
+
+91
+00:06:20,082 --> 00:06:24,754
+The centre taps get ten nano farad capacitors, and the shield connects to ground
+
+92
+00:06:24,754 --> 00:06:29,367
+through one mega ohm in parallel with a one nano farad, two kilovolt capacitor.
+
+93
+00:06:29,926 --> 00:06:34,873
+The camera uses a fifteen pin FPC connector, with a ground pin between each MIPI
+
+94
+00:06:34,873 --> 00:06:37,224
+pair for return current and shielding.
+
+95
+00:06:37,786 --> 00:06:43,407
+Camera I2C pull ups go to the one point eight volt MIPI domain, matching the voltage
+
+96
+00:06:43,407 --> 00:06:45,548
+of the SoC pins they connect to.
+
+97
+00:06:46,565 --> 00:06:50,695
+A three pin header carries the UART two console, the first thing you'll need when
+
+98
+00:06:50,695 --> 00:06:51,613
+bringing up Linux.
+
+99
+00:06:52,164 --> 00:06:57,538
+The GPIO header exposes VSYS through a half amp resettable fuse, so a shorted
+
+100
+00:06:57,538 --> 00:07:00,051
+accessory can't take down the board.
+
+101
+00:07:00,621 --> 00:07:05,784
+A power LED and a SoC controlled status LED give quick visual feedback.
+
+102
+00:07:06,284 --> 00:07:11,133
+And every power rail, plus VBUS and ground, gets a labelled test pad on the bottom
+
+103
+00:07:11,133 --> 00:07:13,499
+side for probing and production testing.
+
+104
+00:07:14,508 --> 00:07:18,967
+Before touching the layout, run the electrical rules check and reach zero errors.
+
+105
+00:07:19,467 --> 00:07:24,288
+Unused pins are explicitly marked no connect, and no power pin is left floating.
+
+106
+00:07:24,788 --> 00:07:28,970
+A net with only one pin is almost always a typo, so look for those too.
+
+107
+00:07:29,470 --> 00:07:33,300
+Finally, check that the schematic and board netlists match exactly.
+
+108
+00:07:33,300 --> 00:07:35,187
+Every later step depends on this.
+
+109
+00:07:36,137 --> 00:07:38,180
+We use a standard four layer stackup.
+
+110
+00:07:38,180 --> 00:07:40,830
+The top layer carries signals and a ground pour.
+
+111
+00:07:41,330 --> 00:07:44,388
+Inner layer one is a solid, unbroken ground plane.
+
+112
+00:07:44,388 --> 00:07:47,752
+Every high speed signal on the top layer references it.
+
+113
+00:07:48,252 --> 00:07:53,793
+Inner layer two is split into power regions: VSYS under the regulators, three point
+
+114
+00:07:53,793 --> 00:07:59,001
+three volts across the board, and a zero point nine volt island under the SoC.
+
+115
+00:07:59,567 --> 00:08:04,358
+The bottom layer carries more signals, the decoupling under the SoC and test pads,
+
+116
+00:08:04,358 --> 00:08:05,760
+and another ground pour.
+
+117
+00:08:06,768 --> 00:08:08,428
+Net classes encode intent.
+
+118
+00:08:08,428 --> 00:08:13,598
+Default signals are zero point one two seven millimetres wide with zero point one
+
+119
+00:08:13,598 --> 00:08:14,939
+millimetre clearance.
+
+120
+00:08:15,503 --> 00:08:20,665
+Power rails are a quarter millimetre, and the high current nets, VBUS, VSYS and the
+
+121
+00:08:20,665 --> 00:08:23,526
+switch nodes, are zero point four millimetres.
+
+122
+00:08:24,088 --> 00:08:29,032
+Differential pairs get their own width and gap, targeting ninety ohms for USB and
+
+123
+00:08:29,032 --> 00:08:31,413
+one hundred ohms for Ethernet and MIPI.
+
+124
+00:08:31,413 --> 00:08:34,587
+Check these against your fab's impedance calculator.
+
+125
+00:08:35,148 --> 00:08:40,245
+The escape rule is critical: track plus clearance must fit the zero point three five
+
+126
+00:08:40,245 --> 00:08:43,583
+millimetre pin pitch, or the trace can't leave the pin.
+
+127
+00:08:43,583 --> 00:08:46,010
+Wide classes must neck down at the pins.
+
+128
+00:08:47,021 --> 00:08:49,399
+Placement starts with a floorplan.
+
+129
+00:08:49,399 --> 00:08:54,994
+Connectors are fixed first: USB-C on the left, Ethernet on the right, camera and
+
+130
+00:08:54,994 --> 00:08:58,002
+UART on the top, SD and GPIO on the bottom.
+
+131
+00:08:58,571 --> 00:09:03,687
+The power section takes the top left corner, close to the USB-C input and away from
+
+132
+00:09:03,687 --> 00:09:05,166
+the camera and Ethernet.
+
+133
+00:09:05,727 --> 00:09:10,495
+The SoC goes in the centre, so every interface has a short, direct path to its
+
+134
+00:09:10,495 --> 00:09:11,106
+connector.
+
+135
+00:09:11,667 --> 00:09:17,059
+Keepouts are drawn early: no copper under the RJ45 magnetics, and clear zones around
+
+136
+00:09:17,059 --> 00:09:18,921
+fiducials and mounting holes.
+
+137
+00:09:19,935 --> 00:09:25,184
+With pins at zero point three five millimetre pitch there is no room for capacitors
+
+138
+00:09:25,184 --> 00:09:30,496
+beside the SoC, so the 0402 decoupling goes on the bottom, right under the pin ring.
+
+139
+00:09:31,059 --> 00:09:35,379
+Each capacitor sits within a millimetre or two of its power pin, keeping the loop
+
+140
+00:09:35,379 --> 00:09:36,232
+inductance tiny.
+
+141
+00:09:36,785 --> 00:09:41,234
+The area under the exposed pad stays clear for the thermal vias into the ground
+
+142
+00:09:41,234 --> 00:09:41,572
+plane.
+
+143
+00:09:42,128 --> 00:09:46,760
+The crystal and its load capacitors sit within four millimetres of the oscillator
+
+144
+00:09:46,760 --> 00:09:48,876
+pins, away from switching regulators.
+
+145
+00:09:49,883 --> 00:09:54,280
+In a buck converter, the hot loop is input capacitor, switch and ground.
+
+146
+00:09:54,280 --> 00:09:58,737
+Keep it as small as possible: input cap right at the VIN and ground pins.
+
+147
+00:09:59,237 --> 00:10:02,219
+The switch node is the noisiest copper on the board.
+
+148
+00:10:02,219 --> 00:10:06,405
+Keep it short and wide, with no vias, and away from the feedback network.
+
+149
+00:10:06,905 --> 00:10:11,303
+The feedback divider sits at the FB pin and senses the voltage at the output
+
+150
+00:10:11,303 --> 00:10:11,882
+capacitor.
+
+151
+00:10:12,439 --> 00:10:16,942
+All four cells use the same orientation and the same relative positions.
+
+152
+00:10:16,942 --> 00:10:19,693
+This is a hallmark of a professional layout.
+
+153
+00:10:20,643 --> 00:10:23,254
+This is the full placement with the ratsnest.
+
+154
+00:10:23,254 --> 00:10:27,721
+Lines show unrouted connections, and long crossing lines warn about placement
+
+155
+00:10:27,721 --> 00:10:28,243
+problems.
+
+156
+00:10:28,802 --> 00:10:33,753
+The flash sits next to its pins, the SD slot near its port, and the camera connector
+
+157
+00:10:33,753 --> 00:10:35,463
+directly above the MIPI pins.
+
+158
+00:10:36,022 --> 00:10:38,384
+Tall and through hole parts stay on top.
+
+159
+00:10:38,384 --> 00:10:43,168
+The bottom only has small passives and test pads, which keeps assembly cost down.
+
+160
+00:10:44,118 --> 00:10:46,916
+Routing follows priorities, not the netlist order.
+
+161
+00:10:46,916 --> 00:10:51,392
+First the crystal, then the buck switch nodes, then the high current input path,
+
+162
+00:10:51,392 --> 00:10:52,958
+then the differential pairs.
+
+163
+00:10:53,514 --> 00:10:57,354
+Crystal traces are short, surrounded by ground and free of vias.
+
+164
+00:10:57,854 --> 00:11:01,908
+VBUS and VSYS use wide traces into the regulators.
+
+165
+00:11:02,408 --> 00:11:06,567
+These critical routes are then locked, so the bulk router has to work around them.
+
+166
+00:11:07,518 --> 00:11:12,434
+Differential pairs are routed as one: both legs side by side with a constant gap,
+
+167
+00:11:12,434 --> 00:11:14,134
+over the solid ground plane.
+
+168
+00:11:14,695 --> 00:11:19,223
+If a pair changes layer, both legs change together, with the same number of vias
+
+169
+00:11:19,223 --> 00:11:20,356
+placed side by side.
+
+170
+00:11:20,912 --> 00:11:25,718
+Here the Ethernet transmit pair stays on one layer, and receive changes layers once
+
+171
+00:11:25,718 --> 00:11:28,961
+on each leg, to cross the transmit pair before the jack.
+
+172
+00:11:29,519 --> 00:11:34,517
+Both pairs approach the RJ45 pins directly, without running under the magnetics
+
+173
+00:11:34,517 --> 00:11:35,024
+keepout.
+
+174
+00:11:36,037 --> 00:11:41,033
+Each pair has a length mismatch budget: half a millimetre for MIPI, one millimetre
+
+175
+00:11:41,033 --> 00:11:42,312
+for Ethernet and USB.
+
+176
+00:11:42,873 --> 00:11:47,042
+Meanders are added to the shorter leg, close to where the mismatch occurs, with
+
+177
+00:11:47,042 --> 00:11:47,833
+mitred corners.
+
+178
+00:11:48,386 --> 00:11:53,568
+The camera pairs end up within zero point three, zero point one six and zero point
+
+179
+00:11:53,568 --> 00:11:54,958
+zero nine millimetres.
+
+180
+00:11:55,521 --> 00:11:56,505
+Always tune last.
+
+181
+00:11:56,505 --> 00:12:01,196
+Any later clean up that cuts corners shortens the meanders and undoes the tuning.
+
+182
+00:12:02,146 --> 00:12:07,426
+Power reaches the SoC mainly through the inner layer two pours, with short vias down
+
+183
+00:12:07,426 --> 00:12:09,123
+to the capacitors and pins.
+
+184
+00:12:09,686 --> 00:12:15,382
+Each power trace's width is checked against its current using the IPC-2221 rules.
+
+185
+00:12:15,882 --> 00:12:20,246
+Then the remaining signals are routed with forty five degree corners, preferred
+
+186
+00:12:20,246 --> 00:12:23,229
+directions on each layer, and as few vias as possible.
+
+187
+00:12:23,784 --> 00:12:28,371
+Traces narrow only where they enter the fine pitch pins, and widen again right away.
+
+188
+00:12:29,321 --> 00:12:33,839
+Here is the fully routed board: about eleven hundred tracks and three hundred and
+
+189
+00:12:33,839 --> 00:12:36,070
+seventy four vias, on both outer layers.
+
+190
+00:12:36,626 --> 00:12:39,049
+Red is the top layer and blue is the bottom.
+
+191
+00:12:39,049 --> 00:12:42,408
+The inner layers are reserved for the ground plane and power.
+
+192
+00:12:42,908 --> 00:12:48,078
+Now review it like an expert: look for right angles, acute corners, long detours and
+
+193
+00:12:48,078 --> 00:12:50,910
+isolated stubs, and fix them before moving on.
+
+194
+00:12:51,922 --> 00:12:55,799
+An expert four layer board has copper wherever there are no signals.
+
+195
+00:12:55,799 --> 00:12:57,852
+The top and bottom get ground pours.
+
+196
+00:12:58,352 --> 00:13:02,719
+The first inner layer is solid ground, and the second is divided into the power
+
+197
+00:13:02,719 --> 00:13:03,161
+regions.
+
+198
+00:13:03,716 --> 00:13:08,096
+Final coverage is fifty seven percent on top, eighty three on the ground plane,
+
+199
+00:13:08,096 --> 00:13:11,533
+sixty three on the power layer and seventy four on the bottom.
+
+200
+00:13:12,538 --> 00:13:17,191
+Ground pours are stitched together with a via fence along the board edge, which also
+
+201
+00:13:17,191 --> 00:13:18,520
+contains radiated noise.
+
+202
+00:13:19,076 --> 00:13:23,509
+A grid of stitching vias, roughly every five millimetres, ties the outer pours to
+
+203
+00:13:23,509 --> 00:13:24,439
+the ground plane.
+
+204
+00:13:24,994 --> 00:13:29,659
+Any isolated scrap of copper either gets its own ground via or is removed.
+
+205
+00:13:29,659 --> 00:13:31,992
+Floating copper acts like an antenna.
+
+206
+00:13:32,492 --> 00:13:37,314
+And wherever a fast signal changes layers, a ground via nearby gives its return
+
+207
+00:13:37,314 --> 00:13:38,596
+current a short path.
+
+208
+00:13:39,607 --> 00:13:40,962
+Let's look at each layer.
+
+209
+00:13:40,962 --> 00:13:45,026
+The top layer carries most signals, with the ground pour filling every gap.
+
+210
+00:13:45,526 --> 00:13:50,198
+Inner one is the unbroken ground plane, interrupted only by via clearances.
+
+211
+00:13:50,698 --> 00:13:52,666
+Inner two holds the power regions.
+
+212
+00:13:52,666 --> 00:13:57,241
+No high speed pair crosses a split here, because the pairs reference the ground
+
+213
+00:13:57,241 --> 00:13:58,746
+plane directly below them.
+
+214
+00:13:59,304 --> 00:14:03,945
+And the bottom layer carries the remaining signals, the SoC decoupling and another
+
+215
+00:14:03,945 --> 00:14:04,624
+ground pour.
+
+216
+00:14:05,630 --> 00:14:10,610
+Before release, add three fiducials so the pick and place machine can align the fine
+
+217
+00:14:10,610 --> 00:14:11,203
+pitch SoC.
+
+218
+00:14:11,762 --> 00:14:16,234
+Clean up the silkscreen: designators clear of pads, every connector labelled, and
+
+219
+00:14:16,234 --> 00:14:17,062
+pin one marked.
+
+220
+00:14:17,617 --> 00:14:22,050
+Add the board title and revision, and label the test pads, as shown on the bottom
+
+221
+00:14:22,050 --> 00:14:22,597
+side here.
+
+222
+00:14:23,152 --> 00:14:27,184
+Four M3 mounting holes and rounded corners finish the mechanics.
+
+223
+00:14:28,134 --> 00:14:30,214
+Verification is not optional.
+
+224
+00:14:30,214 --> 00:14:35,453
+KiCad's design rule check must report zero errors, zero warnings and zero
+
+225
+00:14:35,453 --> 00:14:36,744
+unconnected items.
+
+226
+00:14:37,316 --> 00:14:41,114
+Check that every pair has equal vias and stays within its skew budget.
+
+227
+00:14:41,614 --> 00:14:45,560
+Review the pours, stitching, routing angles, fiducials and test points.
+
+228
+00:14:46,060 --> 00:14:48,749
+And always look at the 3D renders yourself.
+
+229
+00:14:48,749 --> 00:14:52,439
+Many problems are easier to spot visually than in a report.
+
+230
+00:14:53,389 --> 00:14:57,896
+For manufacturing, export Gerbers and drill files in a single zip for the board
+
+231
+00:14:57,896 --> 00:14:58,238
+house.
+
+232
+00:14:58,796 --> 00:15:03,212
+Export a bill of materials and a pick and place file for assembly on both sides.
+
+233
+00:15:03,712 --> 00:15:09,365
+Include an IPC-D-356 netlist so the fab can electrically test the bare boards.
+
+234
+00:15:09,865 --> 00:15:14,884
+And before you order, check the SoC footprint against the vendor's recommended land
+
+235
+00:15:14,884 --> 00:15:15,368
+pattern.
+
+236
+00:15:15,368 --> 00:15:18,572
+That is the one thing no automated check can confirm.
+
+237
+00:15:19,583 --> 00:15:24,447
+To recap: start from datasheet facts and a reference design, capture a clean
+
+238
+00:15:24,447 --> 00:15:25,983
+schematic, and pass ERC.
+
+239
+00:15:26,547 --> 00:15:30,822
+Set the stackup and net classes, then floorplan the connectors and blocks before
+
+240
+00:15:30,822 --> 00:15:31,997
+placing a single part.
+
+241
+00:15:32,551 --> 00:15:37,264
+Place for small current loops: decoupling at the pins, tight buck cells, and the
+
+242
+00:15:37,264 --> 00:15:38,679
+crystal next to the SoC.
+
+243
+00:15:39,238 --> 00:15:43,616
+Route critical nets first, then differential pairs with matched vias and lengths,
+
+244
+00:15:43,616 --> 00:15:44,751
+then everything else.
+
+245
+00:15:45,306 --> 00:15:47,702
+Then pour, stitch, verify and release.
+
+246
+00:15:47,702 --> 00:15:52,748
+The full KiCad project for this board is open source, linked in the description.
+
+247
+00:15:52,748 --> 00:15:54,010
+Thanks for watching.
