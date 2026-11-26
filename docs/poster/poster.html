@@ -1,0 +1,266 @@
+<!doctype html><html><head><meta charset="utf-8"><title>LLM Intent, Engine Geometry, KiCad Judge</title>
+<style>
+@page { size: 2400px 1350px; margin: 0; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: Lato, 'DejaVu Sans', sans-serif; color: #13243b; background: #f4f6f9; font-size: 19px; line-height: 1.32; }
+.header { height: 178px; background: #13243b; color: #fff; display: flex; align-items: flex-start; padding: 26px 44px 0 44px; gap: 36px; }
+.header .t { flex: 1; }
+.header h1 { font-size: 46px; line-height: 1.08; margin: 0 0 12px 0; font-weight: 900; letter-spacing: -0.3px; }
+.header h1 span { color: #8cc0ff; }
+.authors { font-size: 21px; color: #dbe4f0; }
+.authors u { color: #fff; font-weight: 700; text-decoration-thickness: 2px; }
+.track { text-align: right; padding-top: 14px; }
+.chip { display: inline-block; background: #2a78d6; color: #fff; font-weight: 900; font-size: 20px; padding: 9px 18px; border-radius: 8px; letter-spacing: 0.5px; }
+.chip2 { display: block; margin-top: 10px; font-size: 18px; color: #b9c7da; }
+.grid { position: relative; height: 1172px; }
+.col { position: absolute; top: 18px; } .col > .card { margin-bottom: 14px; }
+.c1 { left: 34px; width: 540px; } .c2 { left: 600px; width: 900px; } .c3 { left: 1526px; width: 840px; }
+.card { background: #fff; border-radius: 14px; padding: 15px 22px; border: 1px solid #dfe4ea; }
+.card h2 { font-size: 23px; margin: 0 0 10px 0; color: #13243b; font-weight: 900; text-transform: uppercase; letter-spacing: 1px; }
+.card h2 .n { color: #2a78d6; margin-right: 8px; }
+.card p { margin: 0 0 8px 0; }
+ul { margin: 0; padding-left: 22px; } li { margin-bottom: 7px; }
+b { font-weight: 900; }
+.prior { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 9px; }
+.prior .k { flex: 0 0 104px; font-size: 30px; font-weight: 900; color: #eb6834; text-align: right; line-height: 1; padding-top: 2px; }
+.prior .k small { display: block; font-size: 13px; color: #7a8494; font-weight: 700; margin-top: 3px; }
+.prior .v { flex: 1; font-size: 18px; }
+.thesis { background: #13243b; color: #fff; border: none; }
+.thesis h2 { color: #8cc0ff; }
+.thesis p { font-size: 20.5px; line-height: 1.32; }
+.thesis em { color: #ffb48a; font-style: normal; font-weight: 700; }
+.roles { display: flex; gap: 10px; margin-top: 6px; }
+.role { color: #13243b; flex: 1; border-radius: 10px; padding: 10px 8px; text-align: center; font-size: 16px; font-weight: 700; }
+.r1 { background: #fff4ec; border: 2px solid #eb6834; } .r2 { background: #eef3fb; border: 2px solid #2a78d6; } .r3 { background: #ecf8f2; border: 2px solid #1baf7a; }
+.role span { display: block; font-size: 22px; font-weight: 900; }
+.nov li { font-size: 18px; }
+.hero { display: flex; gap: 16px; align-items: center; border: 2px solid #2a78d6; }
+.hero .big { font-size: 38px; font-weight: 900; color: #1f6fc9; white-space: nowrap; }
+.hero .cap { font-size: 16px; }
+.imgs { display: flex; gap: 14px; }
+.imgcard { position: absolute; left: 600px; width: 900px; bottom: 16px; margin: 0; }
+.imgs figure { margin: 0; flex: 1; }
+.imgs img { width: 100%; height: 178px; object-fit: contain; background: #13243b; border-radius: 8px; display: block; }
+figcaption { font-size: 14px; color: #4a5568; margin-top: 4px; }
+.legend { display: flex; gap: 22px; font-size: 15.5px; color: #4a5568; margin: 2px 0 4px 0; }
+.sw { display: inline-block; width: 15px; height: 15px; border-radius: 3px; margin-right: 7px; vertical-align: -2px; }
+.stats { display: flex; gap: 10px; }
+.stat { flex: 1; background: #f4f6f9; border-radius: 10px; padding: 7px 6px; text-align: center; }
+.stat .num { font-size: 30px; font-weight: 900; color: #13243b; line-height: 1.05; }
+.stat .lab { font-size: 14px; color: #4a5568; }
+table { border-collapse: collapse; width: 100%; font-size: 16px; margin-top: 6px; }
+th, td { padding: 3px 6px; border-bottom: 1px solid #e3e6ea; text-align: left; }
+th { color: #7a8494; font-size: 13.5px; text-transform: uppercase; letter-spacing: 0.6px; }
+td.n { text-align: right; font-variant-numeric: tabular-nums; } td.good { font-weight: 900; color: #1f6fc9; }
+.note { font-size: 14px; color: #7a8494; margin-top: 6px; }
+.crit li { font-size: 17.5px; }
+.links { display: flex; gap: 18px; align-items: center; }
+.links img { width: 100px; height: 100px; }
+.links .lt { font-size: 16px; }
+.links code { font-family: 'DejaVu Sans Mono', monospace; font-size: 15.5px; color: #1f6fc9; }
+</style></head><body>
+<div class="header">
+  <div class="t">
+    <h1>The LLM Decides, Engines Draw, KiCad Judges:<br><span>agentic PCB design from a spec to fab-ready Gerbers</span></h1>
+    <div class="authors"><u>Nikhil Rayaprolu</u>  ·  [Co-authors]  ·  Advisor: [Advisor name]  ·  [Lab name], IIIT Hyderabad</div>
+  </div>
+  <div class="track"><span class="chip">TRACK 3 · HARDWARE ARCHITECTURE, SILICON &amp; EDGE SYSTEMS</span>
+    <span class="chip2">Focus area: AI-assisted CAD / silicon &amp; board design</span></div>
+</div>
+<div class="grid">
+
+<div class="col c1">
+  <div class="card"><h2><span class="n">01</span>Why it matters</h2>
+    <ul>
+      <li>Every edge-AI product needs a custom board, and <b>layout takes expert-weeks</b> per spin.</li>
+      <li>LLMs read datasheets well, but a PCB is <b>thousands of exact coordinates</b> under hard physical rules.</li>
+      <li>A board that is "almost right" is worthless: <b>one short or open kills it</b>.</li>
+    </ul></div>
+  <div class="card"><h2><span class="n">02</span>Where prior approaches break</h2>
+    <div class="prior"><div class="k">100s<small>primitives</small></div><div class="v"><b>LLM CAD tool servers</b> expose add_track / move_footprint: the model must invent geometry, and DRC fails.</div></div>
+    <div class="prior"><div class="k">0.10<small>clean pass</small></div><div class="v"><b>RL routing policies</b> (RR-Gen) on PCBWorld D3-C; imitation (BC) <b>0.00</b>. Long horizons, dangling stubs, power nets left open.</div></div>
+    <div class="prior"><div class="k">0.20<small>clean pass</small></div><div class="v"><b>Classical autorouters</b> (Freerouting): no design intent, so no coupled pairs, decoupling or power awareness.</div></div>
+    <div class="prior"><div class="k">0 A<small>DRC's view</small></div><div class="v"><b>DRC is blind to current</b>: a 0.25 mm trace feeding the SoC core passes DRC and browns out under load.</div></div>
+  </div>
+  <div class="card thesis"><h2>Thesis</h2>
+    <p>Let the LLM make <em>only the decisions an engineer makes</em> (parts, pins, constraints, floorplan, what is critical), never a coordinate. <em>Deterministic engines</em> produce all geometry, <em>KiCad itself</em> is the judge, and compute buys <em>diversity</em> (portfolios), not cleverness.</p>
+    <div class="roles"><div class="role r1"><span>LLM</span>intent</div><div class="role r2"><span>Engines</span>geometry</div><div class="role r3"><span>KiCad</span>verdict</div></div>
+  </div>
+  <div class="card hero"><div class="big">0.10 → 0.80</div>
+    <div class="cap"><b>8× more boards clean</b> on PCBWorld D3-C: RL router + our repair loop.</div></div>
+</div>
+
+<div class="col c2">
+  <div class="card"><h2><span class="n">03</span>System architecture  ·  kicad-mcp</h2>
+    <svg viewBox="0 0 900 588" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="Lato">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4a5568"/></marker><marker id="ahb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c2410c"/></marker></defs>
+<rect x="40" y="14" width="330" height="86" rx="12" fill="#fff4ec" stroke="#eb6834" stroke-width="2"/>
+<text x="205.0" y="42" font-size="19" font-weight="700" fill="#13243b" text-anchor="middle">Spec + datasheets</text>
+<text x="205.0" y="64" font-size="14.5" fill="#4a5568" text-anchor="middle">requirements, reference designs</text>
+<text x="205.0" y="83" font-size="14.5" fill="#4a5568" text-anchor="middle">pin tables with page citations</text>
+<rect x="430" y="10" width="430" height="104" rx="12" fill="#fff4ec" stroke="#eb6834" stroke-width="2"/>
+<text x="645.0" y="38" font-size="19" font-weight="700" fill="#13243b" text-anchor="middle">LLM agent  ·  decides INTENT</text>
+<text x="645.0" y="60" font-size="14.5" fill="#4a5568" text-anchor="middle">parts · pins by datasheet function · ref. blocks</text>
+<text x="645.0" y="79" font-size="14.5" fill="#4a5568" text-anchor="middle">netclasses · floorplan · critical nets · rail budgets</text>
+<text x="645.0" y="98" font-size="14.5" fill="#4a5568" text-anchor="middle">never a coordinate</text>
+<line x1="370" y1="57" x2="428" y2="57" stroke="#4a5568" stroke-width="2.5"  marker-end="url(#ah)"/>
+<rect x="250" y="146" width="400" height="66" rx="12" fill="#eef3fb" stroke="#2a78d6" stroke-width="2"/>
+<text x="450.0" y="174" font-size="18" font-weight="700" fill="#13243b" text-anchor="middle">MCP server  ·  29 coarse tools</text>
+<text x="450" y="200" font-size="14.5" fill="#4a5568" text-anchor="middle">transactional ir_edit · design IR (design.json + layout.json)</text>
+<line x1="645" y1="114" x2="560" y2="144" stroke="#4a5568" stroke-width="2.5"  marker-end="url(#ah)"/>
+<text x="28" y="228" font-size="15" font-weight="700" fill="#7a8494" letter-spacing="1.5">DETERMINISTIC ENGINES  ·  GEOMETRY</text>
+<rect x="28" y="240" width="196" height="140" rx="12" fill="#eef3fb" stroke="#2a78d6" stroke-width="2"/>
+<text x="126.0" y="268" font-size="18" font-weight="700" fill="#13243b" text-anchor="middle">Placer</text>
+<text x="126.0" y="290" font-size="14" fill="#4a5568" text-anchor="middle">64 parallel SA chains</text>
+<text x="126.0" y="309" font-size="14" fill="#4a5568" text-anchor="middle">rigid cluster macros</text>
+<text x="126.0" y="328" font-size="14" fill="#4a5568" text-anchor="middle">double-sided</text>
+<rect x="238" y="240" width="196" height="140" rx="12" fill="#eef3fb" stroke="#2a78d6" stroke-width="2"/>
+<text x="336.0" y="268" font-size="18" font-weight="700" fill="#13243b" text-anchor="middle">Router</text>
+<text x="336.0" y="290" font-size="14" fill="#4a5568" text-anchor="middle">hroute (C++): 45°,</text>
+<text x="336.0" y="309" font-size="14" fill="#4a5568" text-anchor="middle">negotiated congestion,</text>
+<text x="336.0" y="328" font-size="14" fill="#4a5568" text-anchor="middle">coupled diff pairs</text>
+<text x="336.0" y="347" font-size="14" fill="#4a5568" text-anchor="middle">+ Freerouting bulk</text>
+<rect x="448" y="240" width="196" height="140" rx="12" fill="#eef3fb" stroke="#2a78d6" stroke-width="2"/>
+<text x="546.0" y="268" font-size="18" font-weight="700" fill="#13243b" text-anchor="middle">Repair loop</text>
+<text x="546.0" y="290" font-size="14" fill="#4a5568" text-anchor="middle">KiCad DRC → rip up</text>
+<text x="546.0" y="309" font-size="14" fill="#4a5568" text-anchor="middle">near errors → reroute</text>
+<text x="546.0" y="328" font-size="14" fill="#4a5568" text-anchor="middle">6 variants × 4 rounds,</text>
+<text x="546.0" y="347" font-size="14" fill="#4a5568" text-anchor="middle">keep the best</text>
+<rect x="658" y="240" width="196" height="140" rx="12" fill="#eef3fb" stroke="#2a78d6" stroke-width="2"/>
+<text x="756.0" y="268" font-size="18" font-weight="700" fill="#13243b" text-anchor="middle">Power copper</text>
+<text x="756.0" y="290" font-size="14" fill="#4a5568" text-anchor="middle">DC IR-drop solve</text>
+<text x="756.0" y="309" font-size="14" fill="#4a5568" text-anchor="middle">(raster + R + vias)</text>
+<text x="756.0" y="328" font-size="14" fill="#4a5568" text-anchor="middle">widen · local pours</text>
+<text x="756.0" y="347" font-size="14" fill="#4a5568" text-anchor="middle">IPC-2221 checks</text>
+<line x1="441" y1="212" x2="441" y2="230" stroke="#4a5568" stroke-width="2.5"  marker-end="url(#ah)"/>
+<text x="28" y="406" font-size="15" font-weight="700" fill="#7a8494" letter-spacing="1.5">KICAD 10 AS THE JUDGE</text>
+<rect x="28" y="418" width="412" height="92" rx="12" fill="#ecf8f2" stroke="#1baf7a" stroke-width="2"/>
+<text x="234.0" y="446" font-size="18" font-weight="700" fill="#13243b" text-anchor="middle">ERC · DRC · netlist parity</text>
+<text x="234.0" y="468" font-size="14" fill="#4a5568" text-anchor="middle">kicad-cli on the real board files</text>
+<text x="234.0" y="487" font-size="14" fill="#4a5568" text-anchor="middle">0 errors / 0 unconnected required</text>
+<rect x="460" y="418" width="412" height="92" rx="12" fill="#ecf8f2" stroke="#1baf7a" stroke-width="2"/>
+<text x="666.0" y="446" font-size="18" font-weight="700" fill="#13243b" text-anchor="middle">expert_review: 15 graded checks</text>
+<text x="666.0" y="468" font-size="14" fill="#4a5568" text-anchor="middle">pours, stitching, pair symmetry,</text>
+<text x="666.0" y="487" font-size="14" fill="#4a5568" text-anchor="middle">IR drop, 45° routing, fiducials, TPs</text>
+<line x1="441" y1="384" x2="441" y2="392" stroke="#4a5568" stroke-width="2.5"  marker-end="url(#ah)"/>
+<rect x="250" y="532" width="400" height="50" rx="12" fill="#f6f7f9" stroke="#9aa3ae" stroke-width="2"/>
+<text x="450.0" y="560" font-size="17" font-weight="700" fill="#13243b" text-anchor="middle">Gerbers · drill · BOM · CPL · renders</text>
+<line x1="450" y1="510" x2="450" y2="530" stroke="#4a5568" stroke-width="2.5"  marker-end="url(#ah)"/>
+<path d="M872,464 H894 V62 H866" fill="none" stroke="#c2410c" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#ahb)"/>
+<text x="880" y="300" font-size="14.5" font-weight="700" fill="#c2410c" text-anchor="middle" transform="rotate(-90 880 300)" dy="-1">compact diagnostics (≤ 2 KB) + renders</text>
+</svg>
+  </div>
+  <div class="card nov"><h2><span class="n">04</span>What is new</h2>
+    <ul>
+      <li><b>Intent-only contract over MCP.</b> 29 coarse tools, each returning ≤ 2 KB of diagnostics plus renders. The free-form script escape hatch was used <b>0 times</b>.</li>
+      <li><b>Verifier-in-the-loop repair.</b> Every candidate is scored by real KiCad DRC. Rip-up around violations, re-route variants in parallel, keep the best. It lifts <i>any</i> router's output.</li>
+      <li><b>hroute + power review.</b> An own C++ router (45°, negotiated congestion, coupled diff pairs, serpentine tuning), and a DC IR-drop solver that catches what DRC cannot.</li>
+    </ul></div>
+  </div>
+  <div class="card imgcard"><div class="imgs">
+    <figure><img src="board_3d_top.png" style="background:#ffffff; border:1px solid #dfe4ea"><figcaption>RV1106 Linux SBC: 130 parts, 4 layers, 65 × 50 mm; all geometry by the engines.</figcaption></figure>
+    <figure><img src="../images/pcb_layout_2d.png"><figcaption>Double-sided layout: decoupling under the QFN-128, tuned CSI/ETH pairs.</figcaption></figure>
+  </div></div>
+
+<div class="col c3">
+  <div class="card"><h2><span class="n">05</span>Benchmark · PCBWorld D3 routing</h2>
+    <div class="legend"><span><span class="sw" style="background:#eb6834"></span>baseline as published</span><span><span class="sw" style="background:#2a78d6"></span>+ our DRC-scored repair loop</span></div>
+    <svg viewBox="0 0 800 276" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="Lato">
+<text x="200" y="22" font-size="19" font-weight="700" fill="#13243b">D3-C (hard)</text>
+<line x1="200" y1="38" x2="200" y2="248" stroke="#e3e6ea" stroke-width="1.5"/>
+<text x="200" y="268" font-size="14" fill="#7a8494" text-anchor="middle">0.0</text>
+<line x1="305.0" y1="38" x2="305.0" y2="248" stroke="#e3e6ea" stroke-width="1.5"/>
+<text x="305.0" y="268" font-size="14" fill="#7a8494" text-anchor="middle">0.5</text>
+<line x1="410.0" y1="38" x2="410.0" y2="248" stroke="#e3e6ea" stroke-width="1.5"/>
+<text x="410.0" y="268" font-size="14" fill="#7a8494" text-anchor="middle">1.0</text>
+<text x="186" y="63" font-size="16" fill="#4a5568" text-anchor="end">Expert (v3)</text>
+<path d="M200,44 h-1.5 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h1.5 z" fill="#eb6834"/>
+<text x="208.5" y="54" font-size="14" font-weight="400" fill="#13243b">0.0</text>
+<path d="M200,60 h143.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-143.0 z" fill="#2a78d6"/>
+<text x="353.0" y="70" font-size="14" font-weight="700" fill="#13243b">0.7</text>
+<text x="186" y="98" font-size="16" fill="#4a5568" text-anchor="end">Freerouting</text>
+<path d="M200,79 h38.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-38.0 z" fill="#eb6834"/>
+<text x="248.0" y="89" font-size="14" font-weight="400" fill="#13243b">0.2</text>
+<path d="M200,95 h164.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-164.0 z" fill="#2a78d6"/>
+<text x="374.0" y="105" font-size="14" font-weight="700" fill="#13243b">0.8</text>
+<text x="186" y="133" font-size="16" fill="#4a5568" text-anchor="end">RR-Gen (RL)</text>
+<path d="M200,114 h17.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-17.0 z" fill="#eb6834"/>
+<text x="227.0" y="124" font-size="14" font-weight="400" fill="#13243b">0.1</text>
+<path d="M200,130 h164.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-164.0 z" fill="#2a78d6"/>
+<text x="374.0" y="140" font-size="14" font-weight="700" fill="#13243b">0.8</text>
+<text x="186" y="168" font-size="16" fill="#4a5568" text-anchor="end">RR-Gen + A* finisher</text>
+<path d="M200,149 h17.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-17.0 z" fill="#eb6834"/>
+<text x="227.0" y="159" font-size="14" font-weight="400" fill="#13243b">0.1</text>
+<path d="M200,165 h164.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-164.0 z" fill="#2a78d6"/>
+<text x="374.0" y="175" font-size="14" font-weight="700" fill="#13243b">0.8</text>
+<text x="186" y="203" font-size="16" fill="#4a5568" text-anchor="end">BC (imitation)</text>
+<path d="M200,184 h-1.5 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h1.5 z" fill="#eb6834"/>
+<text x="208.5" y="194" font-size="14" font-weight="400" fill="#13243b">0.0</text>
+<path d="M200,200 h164.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-164.0 z" fill="#2a78d6"/>
+<text x="374.0" y="210" font-size="14" font-weight="700" fill="#13243b">0.8</text>
+<text x="186" y="238" font-size="16" fill="#4a5568" text-anchor="end">Grid A* portfolio</text>
+<path d="M200,219 h143.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-143.0 z" fill="#eb6834"/>
+<text x="353.0" y="229" font-size="14" font-weight="400" fill="#13243b">0.7</text>
+<path d="M200,235 h164.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-164.0 z" fill="#2a78d6"/>
+<text x="374.0" y="245" font-size="14" font-weight="700" fill="#13243b">0.8</text>
+<text x="500" y="22" font-size="19" font-weight="700" fill="#13243b">D3-B</text>
+<line x1="500" y1="38" x2="500" y2="248" stroke="#e3e6ea" stroke-width="1.5"/>
+<text x="500" y="268" font-size="14" fill="#7a8494" text-anchor="middle">0.0</text>
+<line x1="605.0" y1="38" x2="605.0" y2="248" stroke="#e3e6ea" stroke-width="1.5"/>
+<text x="605.0" y="268" font-size="14" fill="#7a8494" text-anchor="middle">0.5</text>
+<line x1="710.0" y1="38" x2="710.0" y2="248" stroke="#e3e6ea" stroke-width="1.5"/>
+<text x="710.0" y="268" font-size="14" fill="#7a8494" text-anchor="middle">1.0</text>
+<path d="M500,44 h122.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-122.0 z" fill="#eb6834"/>
+<text x="632.0" y="54" font-size="14" font-weight="400" fill="#13243b">0.6</text>
+<path d="M500,60 h185.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-185.0 z" fill="#2a78d6"/>
+<text x="695.0" y="70" font-size="14" font-weight="700" fill="#13243b">0.9</text>
+<path d="M500,79 h164.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-164.0 z" fill="#eb6834"/>
+<text x="674.0" y="89" font-size="14" font-weight="400" fill="#13243b">0.8</text>
+<path d="M500,95 h185.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-185.0 z" fill="#2a78d6"/>
+<text x="695.0" y="105" font-size="14" font-weight="700" fill="#13243b">0.9</text>
+<path d="M500,114 h164.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-164.0 z" fill="#eb6834"/>
+<text x="674.0" y="124" font-size="14" font-weight="400" fill="#13243b">0.8</text>
+<path d="M500,130 h206.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-206.0 z" fill="#2a78d6"/>
+<text x="716.0" y="140" font-size="14" font-weight="700" fill="#13243b">1.0</text>
+<path d="M500,149 h164.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-164.0 z" fill="#eb6834"/>
+<text x="674.0" y="159" font-size="14" font-weight="400" fill="#13243b">0.8</text>
+<path d="M500,165 h206.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-206.0 z" fill="#2a78d6"/>
+<text x="716.0" y="175" font-size="14" font-weight="700" fill="#13243b">1.0</text>
+<path d="M500,184 h101.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-101.0 z" fill="#eb6834"/>
+<text x="611.0" y="194" font-size="14" font-weight="400" fill="#13243b">0.5</text>
+<path d="M500,200 h185.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-185.0 z" fill="#2a78d6"/>
+<text x="695.0" y="210" font-size="14" font-weight="700" fill="#13243b">0.9</text>
+<path d="M500,219 h143.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-143.0 z" fill="#eb6834"/>
+<text x="653.0" y="229" font-size="14" font-weight="400" fill="#13243b">0.7</text>
+<path d="M500,235 h185.0 a4,4 0 0 1 4,4 v5 a4,4 0 0 1 -4,4 h-185.0 z" fill="#2a78d6"/>
+<text x="695.0" y="245" font-size="14" font-weight="700" fill="#13243b">0.9</text>
+</svg>
+    <div class="note">Clean pass = all connections routed and 0 DRC errors (PCBWorld's own evaluator), 10 held-out boards per split.</div>
+  </div>
+  <div class="card"><h2><span class="n">06</span>Case study · RV1106 SBC, end to end</h2>
+    <div class="stats">
+      <div class="stat"><div class="num">0 / 0</div><div class="lab">ERC errors /<br>DRC errors</div></div>
+      <div class="stat"><div class="num">15/15</div><div class="lab">expert_review<br>checks</div></div>
+      <div class="stat"><div class="num">0</div><div class="lab">coordinates<br>written by the LLM</div></div>
+      <div class="stat"><div class="num">156</div><div class="lab">tool calls,<br>≈ 20 k tokens</div></div>
+    </div>
+    <table>
+      <tr><th>Metric</th><th style="text-align:right">v1 (1-sided, autorouter)</th><th style="text-align:right">final</th></tr>
+      <tr><td>Crystal to SoC XIN</td><td class="n">11.1 mm</td><td class="n good">&lt; 4 mm</td></tr>
+      <tr><td>Placement-constraint excess</td><td class="n">27.1 mm</td><td class="n good">8.7 mm</td></tr>
+      <tr><td>Worst diff-pair skew (5 pairs)</td><td class="n">9.8 mm</td><td class="n good">0.99 mm</td></tr>
+      <tr><td>VBUS IR drop at 1.5 A (DC solve)</td><td class="n">33 mV</td><td class="n good">24.5 mV</td></tr>
+    </table>
+  </div>
+  <div class="card crit"><h2><span class="n">07</span>Critical analysis</h2>
+    <ul>
+      <li><b>Diversity beats prediction.</b> A learned CNN supervisor for repair actions did no better than random choice (offline 0.074 vs 0.085; equal live clean pass): parallel variety is what pays.</li>
+      <li><b>Failure modes:</b> 2 of 10 D3-C boards stay open for every method: one is too congested, one needs copper pours the benchmark strips out.</li>
+      <li><b>Limits:</b> a single full case study; no SI/thermal simulation; generated land patterns still need human sign-off.</li>
+    </ul></div>
+  <div class="card"><div class="links"><img src="qr_repo.svg">
+    <div class="lt"><b>Open source, headless, no sudo.</b> Works with any MCP agent (Claude Code, Cursor, custom).<br>
+    <code>github.com/nikhilrayaprolu/kicad-mcp</code><br>RV1106 design files, every MCP call, 16-min video, agent playbook. Impact: fast, verified board spins for edge-AI hardware.</div></div></div>
+</div>
+
+</div></body></html>
