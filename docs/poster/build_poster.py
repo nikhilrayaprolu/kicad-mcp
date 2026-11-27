@@ -243,7 +243,7 @@ def html():
   </div>
   <div class="card crit"><h2><span class="n">07</span>Critical analysis</h2>
     <ul>
-      <li><b>Diversity beats prediction.</b> A learned CNN supervisor for repair actions did no better than random choice (offline 0.074 vs 0.085; equal live clean pass): parallel variety is what pays.</li>
+      <li><b>Compute for reliability.</b> Portfolios of placements, routes and repairs run in parallel: a 130-part board takes about 1 to 1.5 h on 80 cores, but every result is verified by KiCad.</li>
       <li><b>Failure modes:</b> 2 of 10 D3-C boards stay open for every method: one is too congested, one needs copper pours the benchmark strips out.</li>
       <li><b>Limits:</b> a single full case study; no SI/thermal simulation; generated land patterns still need human sign-off.</li>
     </ul></div>
