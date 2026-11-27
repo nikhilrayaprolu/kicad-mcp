@@ -1,0 +1,617 @@
+\documentclass[11pt]{article}
+
+% "review" = anonymous submission; "preprint" = named version with page numbers; "final" = camera-ready.
+\usepackage[review]{acl}
+
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,calc}
+\usepackage{listings}
+\usepackage{enumitem}
+
+\definecolor{intent}{HTML}{EB6834}
+\definecolor{engine}{HTML}{2A78D6}
+\definecolor{judge}{HTML}{1BAF7A}
+\definecolor{ink}{HTML}{13243B}
+
+\lstset{basicstyle=\ttfamily\scriptsize, breaklines=true, columns=fullflexible, frame=single,
+        framesep=2pt, xleftmargin=2pt, xrightmargin=2pt, showstringspaces=false}
+
+\newcommand{\sys}{\textsc{kicad-mcp}}
+\newcommand{\tool}[1]{\texttt{#1}}
+
+\title{The LLM Decides, Engines Draw, KiCad Judges:\\
+An Intent-Level Tool Interface for Agentic Printed Circuit Board Design}
+
+\author{Nikhil Rayaprolu \and Manish Shrivastava \\
+  Language Technologies Research Centre (LTRC), IIIT Hyderabad, India \\
+  \texttt{nikhil.r@research.iiit.ac.in}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Large language models (LLMs) can read datasheets and reason about circuits, yet a printed circuit board (PCB) is thousands of exact coordinates under hard physical rules. Tool interfaces that hand an LLM low-level drawing primitives ask it to do exactly what it is worst at. We argue that the interface, not the model, is the bottleneck, and propose splitting the work the way a hardware team does: the LLM makes only the engineering decisions (parts, connections, design rules, floorplan, which signals are critical); deterministic engines turn those decisions into geometry; and the electronic design automation (EDA) tool's own checkers verify every result and return compact diagnostics to the LLM. We implement this split as \sys{}, an open-source Model Context Protocol (MCP) server with 29 coarse tools over KiCad. Through it, an LLM agent designed a 130-part, 4-layer Linux single-board computer from a text specification to manufacturing files, with zero design-rule errors and without writing a single coordinate; a second demo builds a power module in 14 tool calls. A granularity study on the same board shows the LLM is accurate at the intent level (F1 0.87 at identifying critical nets), merely matches a heuristic at the decision level, and fails at the geometry level (4 of 19 nets after 1{,}190 calls and 634k tokens). On the PCBWorld routing benchmark, the verification-driven repair loop raises existing routers, including reinforcement-learning policies, from 0.10 to 0.80 clean pass on the hardest split.
+\end{abstract}
+
+%=====================================================================
+\section{Introduction}
+
+Every edge-AI product, sensor node and robot needs a custom PCB, and board layout is still weeks of expert work per revision. LLM agents now edit codebases \citep{jimenez2024swebench,yang2024sweagent} and generate hardware description code \citep{liu2023verilogeval,thakur2023autochip,blocklove2023chipchat}, so it is natural to ask whether they can design boards. A board, however, differs from code in two ways that matter for an agent. First, its correctness is geometric: a single track 0.01\,mm too close to a pad, or one missing connection out of a thousand, makes the board unmanufacturable. Second, the quantities an engineer reasons about (which parts, which pins must be close, which nets are critical, how much current a rail carries) are far removed from the quantities a CAD file stores (coordinates of every pad, track segment and via).
+
+Existing LLM integrations for PCB CAD expose the CAD file's vocabulary: \tool{add\_track}, \tool{move\_footprint}, \tool{add\_via}. The model must then invent coordinates, and design-rule checks (DRC) fail. Classical autorouters have the opposite problem: they produce legal geometry but know nothing of design intent, such as which nets form a differential pair or which capacitor must sit next to which power pin. Learned routers trained with reinforcement learning (RL) still leave most hard boards incomplete (\S\ref{sec:pcbworld}).
+
+Our thesis is that the agent should act at the level of \emph{engineering intent}. Echoing program-aided reasoning \citep{gao2023pal}, where the LLM writes the program and an interpreter computes the answer, and agent--computer interface design \citep{yang2024sweagent}, where the interface shapes what the agent can do, we split PCB design into three roles (Figure~\ref{fig:arch}):
+\begin{enumerate}[leftmargin=*,nosep]
+\item \textbf{The LLM decides intent}: requirements, parts, pin functions, reference circuits, design rules (netclasses), floorplan, which nets are critical, and power budgets. It never writes a coordinate.
+\item \textbf{Deterministic engines draw geometry}: placement, routing, copper pours, length tuning and power copper.
+\item \textbf{The EDA tool judges}: KiCad's own electrical rules check (ERC), DRC and netlist parity verify every artefact, plus review checks for what DRC cannot see. Each verdict returns to the LLM as compact diagnostics, never raw dumps.
+\end{enumerate}
+
+\paragraph{Contributions.}
+(1)~A design principle and an MCP tool interface for agentic PCB design, with the reasoning and evidence behind each design decision (\S\ref{sec:design}, Table~\ref{tab:decisions}).
+(2)~\sys{}, an open-source, headless implementation over KiCad~10 \citep{kicad} with 29 tools, its own C++ router with coupled differential pairs, and verification gates that include checks DRC cannot perform (\S\ref{sec:system}).
+(3)~Four demonstrations: a power module built in 14 calls, a 130-part Linux single-board computer taken from a text specification to Gerbers with DRC 0/0/0, power-integrity review of that board beyond what DRC can see, and a benchmark-scale evaluation on PCBWorld (\S\ref{sec:demos}).
+(4)~A granularity study showing at which level an LLM should act (\S\ref{sec:granularity}).
+
+%=====================================================================
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[font=\sffamily\scriptsize, node distance=3mm and 4mm,
+  box/.style={draw, rounded corners=2pt, line width=0.6pt, align=center, inner sep=3pt, text=ink},
+  ib/.style={box, draw=intent, fill=intent!8},
+  eb/.style={box, draw=engine, fill=engine!7, minimum height=11mm, text width=27mm},
+  jb/.style={box, draw=judge, fill=judge!8, minimum height=9mm, text width=50mm},
+  arr/.style={-{Stealth[length=2mm]}, line width=0.7pt, draw=ink!70}]
+\node[ib, text width=30mm] (spec) {\textbf{Specification + datasheets}\\requirements, reference designs,\\pin tables with page citations};
+\node[ib, right=6mm of spec, text width=68mm] (llm) {\textbf{LLM agent: decides INTENT}\\parts $\cdot$ pins by datasheet function $\cdot$ reference blocks $\cdot$ netclasses\\floorplan $\cdot$ critical nets $\cdot$ rail budgets $\cdot$ \emph{never a coordinate}};
+\node[box, draw=engine, fill=white, below=4mm of llm, text width=68mm] (mcp) {\textbf{MCP server: 29 coarse tools}, transactional IR edits\\design IR (\texttt{design.json}) + layout state (\texttt{layout.json})};
+\node[eb, below=6mm of mcp.south west, anchor=north west, xshift=-38mm] (pl) {\textbf{Placer}\\64 parallel SA chains,\\rigid cluster macros,\\double-sided};
+\node[eb, right=2mm of pl] (rt) {\textbf{Router}\\hroute (C++): 45$^\circ$, PathFinder,\\coupled pairs + Freerouting};
+\node[eb, right=2mm of rt] (rp) {\textbf{Repair loop}\\DRC $\rightarrow$ rip up near errors\\$\rightarrow$ parallel re-route variants};
+\node[eb, right=2mm of rp] (pw) {\textbf{Power copper}\\DC IR-drop solve, widen,\\local pours, IPC-2221};
+\node[eb, right=2mm of pw] (tn) {\textbf{Finishing}\\pours, stitching, smoothing,\\length tuning, silkscreen};
+\node[jb, below=6mm of rt.south east, anchor=north east, xshift=-1mm] (kc) {\textbf{KiCad 10 (kicad-cli)}: ERC $\cdot$ DRC $\cdot$ netlist parity\\0 errors / 0 unconnected / 0 parity required};
+\node[jb, right=3mm of kc] (er) {\textbf{expert\_review + design\_review}\\pair symmetry, pours, stitching, IR drop,\\45$^\circ$ routing, fiducials, test points};
+\node[box, draw=ink!40, fill=ink!4, below=4mm of $(kc.south)!0.5!(er.south)$, text width=70mm] (out) {\textbf{Manufacturing outputs}: Gerber X2, drill, BOM, pick-and-place, renders};
+\draw[arr] (spec) -- (llm);
+\draw[arr] (llm) -- (mcp);
+\foreach \n in {pl,rt,rp,pw,tn} \draw[arr] (mcp.south) -- (\n.north);
+\draw[arr] (rt.south) -- (kc.north -| rt.south);
+\draw[arr] (pw.south) -- (er.north -| pw.south);
+\draw[arr] ($(kc.south)!0.5!(er.south)$) -- (out.north);
+\draw[arr, draw=intent, dashed, line width=0.9pt] (er.east) -- ++(4mm,0) |- node[pos=0.27, right, text=intent, align=left] {\textbf{compact diagnostics}\\(median 317 B) + renders} (llm.east);
+\node[anchor=west, text=ink!60] at ($(pl.north west)+(0,3.2mm)$) {\textbf{DETERMINISTIC ENGINES: GEOMETRY}};
+\node[anchor=west, text=ink!60] at ($(kc.north west)+(0,2.6mm)$) {\textbf{EDA TOOL AS JUDGE}};
+\end{tikzpicture}
+\caption{\sys{} divides PCB design into three roles. The LLM edits only a design intermediate representation (IR) through coarse MCP tools; engines produce all geometry; KiCad's own checkers verify every board and return compact diagnostics, which drive the LLM's next decision.}
+\label{fig:arch}
+\end{figure*}
+
+%=====================================================================
+\section{Related Work}
+
+\paragraph{Tool use and agent interfaces.}
+LLMs learn to call APIs \citep{schick2023toolformer,patil2023gorilla,qin2024toolllm} and interleave reasoning with actions \citep{yao2023react}. Most closely related, SWE-agent \citep{yang2024sweagent} shows that a purpose-built agent--computer interface (ACI), with compact feedback and guard rails, beats raw shell access for software engineering, while CodeAct \citep{wang2024codeact} argues for executable code as a general action space. MCP \citep{anthropic2024mcp} standardises how such tools are exposed. We study ACI design in a domain where the action space is continuous geometry, and find that the right interface is \emph{coarser} than the domain's native primitives: tools whose arguments are decisions and whose results are verdicts.
+
+\paragraph{Verifier-in-the-loop generation.}
+Self-debugging with execution feedback \citep{chen2024selfdebug}, verbal self-reflection \citep{shinn2023reflexion} and offloading computation to interpreters \citep{gao2023pal} all pair a generator with an external checker. In \sys{} the checker is the EDA tool itself, and verification drives both the LLM's revisions and an automatic repair search.
+
+\paragraph{LLMs and ML for hardware design.}
+LLMs write register-transfer-level code \citep{liu2023verilogeval,thakur2023autochip}, assist chip designers \citep{liu2023chipnemo,blocklove2023chipchat} and script EDA flows \citep{he2023chateda}. Learned placement \citep{mirhoseini2021graph} and RL routing target geometry directly. Board design differs from RTL generation because the output is not text a compiler can check line by line. It is a geometric artefact whose validity depends on every element jointly. Classical algorithms (maze routing \citep{lee1961maze}, A* \citep{hart1968astar}, negotiated congestion \citep{mcmurchie1995pathfinder}, simulated annealing \citep{kirkpatrick1983sa}) remain the strongest geometry engines, and our design keeps them, adding LLM judgement only where it is reliable.
+
+%=====================================================================
+\section{Design Principles and Decisions}
+\label{sec:design}
+
+We built \sys{} by \emph{dogfooding}: an LLM agent (Claude, via Claude Code) used the server as its only operator to design a real board, and each failure was turned into an engine change or a new check. This section states the decisions that survived and why; Table~\ref{tab:decisions} lists each with the alternative we rejected and the evidence.
+
+\begin{table*}[t]
+\centering\small
+\begin{tabular}{p{2.9cm}p{3.3cm}p{3.9cm}p{4.2cm}}
+\toprule
+Decision & Rejected alternative & Why & Evidence \\
+\midrule
+D1 LLM decides intent only & LLM draws tracks via primitives & geometry needs exact search; LLM judgement is good at intent & \S\ref{sec:granularity}: 4/19 nets in 1{,}190 calls vs.\ F1 0.87 on intent \\
+D2 JSON IR, regenerated KiCad files & edit .kicad\_pcb in place & single source of truth; atomic edits & non-atomic edit left half-connected SoC \\
+D2 transactional \tool{ir\_edit} & one call per edit & one bad pin name must not corrupt design & 126 ops in 18 batches, no partial state \\
+D3 29 coarse tools & hundreds of CAD primitives & fewer, higher-leverage decisions & 394 calls for a 130-part board \\
+D3 compact digests + renders & raw DRC/ERC reports & token cost, readability & median 317 B; 91\% $\leq$2\,KB \\
+D4 pins by datasheet function & pin numbers & numbers are hallucination-prone & page-cited \texttt{rv1106.yaml} \\
+D4 reference blocks & free-form circuits & encode engineering math + placement intent & E96 dividers, crystal C$_L$, sequencing RC \\
+D5 write s-expressions; kicad-cli as oracle & pcbnew SWIG / IPC & SWIG deprecated, IPC needs GUI & netlist parity, IPC-D-356 checks \\
+D6 hard gates (ERC, DRC 0/0/0, expert grade) & ``looks done'' & agents over-claim & 401 $\rightarrow$ 0 DRC warnings \\
+D7 diversity: placements $\times$ profiles & many router flags on one placement & autorouter deterministic & 12 flags gave 2 distinct boards; spread 18--43 unrouted \\
+D7 rank by routing + placement & routing completeness only & best-routed had 15\,mm switch node & candidate cost fix \\
+D7 hybrid: own router for critical nets & Freerouting only & no coupled pairs, no 45$^\circ$ discipline & skew 9.8 $\rightarrow$ $\leq$0.99\,mm \\
+D7 DRC-scored repair & accept autorouter output & last connections dominate effort & PCBWorld 0.10 $\rightarrow$ 0.80 \\
+D8 rail budgets + IR-drop solver & trust DRC & DRC has no notion of current & VBUS on traces only; fixed by pours \\
+Double-sided placement & single-sided & decoupling and crystal must hug fine-pitch SoC & excess 27.1 $\rightarrow$ 8.7\,mm \\
+\tool{run\_script} kept but logged & no escape hatch / free use & measure capability gaps & 0 uses \\
+\bottomrule
+\end{tabular}
+\caption{Design decisions in \sys{}.}
+\label{tab:decisions}
+\end{table*}
+
+\paragraph{D1: Intent, never coordinates.}
+Tool arguments are decisions: a part, a pin mapping by datasheet function name (\texttt{UART2\_TX\_M1}), a reference circuit, a netclass, a floorplan region, or a \texttt{near} constraint (``this capacitor within 2.5\,mm of that power pin''). Geometric tools exist only for last-mile intent (\tool{place\_part}, \tool{connect\_pads}) and take references, not coordinates. \S\ref{sec:granularity} tests this choice directly.
+
+\paragraph{D2: One intermediate representation, regenerated artefacts.}
+The design lives in two JSON files: \texttt{design.json} (components, pin-to-net map, netclasses, constraints, board) and \texttt{layout.json} (placement, tracks, vias, zones). Schematic and board files are regenerated from them. Edits are batched and \emph{transactional}: an \tool{ir\_edit} batch fully applies or fully rolls back, and names the failing operation. An early non-atomic version left a half-connected SoC after a single bad pin name.
+
+\paragraph{D3: Few coarse tools, compact diagnostics, images for the eyes.}
+29 tools cover the whole flow (Table~\ref{tab:tools} in Appendix~\ref{app:tools}). Each returns a JSON digest: DRC violations grouped by type with examples, constraint misses, unrouted nets with reasons, and a \texttt{next} hint. Across 394 calls in the main design session, text responses had a median size of 317 bytes, and 91\% were under 2\,KB (\S\ref{sec:efficiency}). Placement, routing and review calls also return renders, because a misplaced connector is easier to see than to describe.
+
+\paragraph{D4: Grounded parts knowledge.}
+For every complex IC, the agent extracts the datasheet pin table into a knowledge file with a page citation per pin, marking anything unverified. Pins are then resolved by function name or glob (\texttt{DVDD*}). Reference blocks (buck converter, decoupling, crystal, USB-C sink) do the engineering arithmetic, such as E96 feedback dividers and crystal load capacitors, and emit placement intent as \texttt{near} constraints.
+
+\paragraph{D5: Write KiCad files directly; let KiCad judge.}
+KiCad~10's IPC API needs a running GUI and its SWIG Python module is deprecated, so \sys{} writes the documented s-expression formats itself and uses \texttt{kicad-cli} as the oracle. Writer correctness is itself checked by KiCad: the exported netlist must equal the IR (netlist parity), DRC runs with schematic parity, and pad coordinates were validated against KiCad's IPC-D-356 export. Everything runs headless with no root access.
+
+\paragraph{D6: Hard gates, honestly reported.}
+A board is done only when ERC has 0 errors with netlist parity, DRC reports 0 errors, 0 unconnected and 0 parity issues, and \tool{expert\_review} grades it \emph{expert}. The gate began with 15 checks (pours on every layer, differential pairs with equal layer changes, ground stitching, 45$^\circ$ routing, fiducials, test points, labels) and grew to 18 as we added checks for what DRC cannot see (D8): power integrity, plane integrity and pair coupling. The agent playbook forbids rounding ``1 unconnected'' down to ``done''.
+
+\paragraph{D7: Spend compute on diversity.}
+Freerouting \citep{freerouting} is deterministic and single-threaded: twelve strategy flags on one placement yielded only two distinct boards. Placement variety, by contrast, gave 18 to 43 unrouted nets across candidates in a single run. \sys{} therefore runs 64 annealing chains, routes the best 16 placements concurrently, and repairs with many parallel variants. Candidates are ranked by routing quality \emph{and} placement quality, after the fully-routed winner of one run turned out to have a buck inductor 15\,mm from its IC.
+
+\paragraph{D8: Check what DRC cannot see.}
+DRC checks spacing and connectivity only. A 0.25\,mm trace feeding a 1\,A core rail passes DRC and browns out under load. Rails therefore carry budgets (volts, amps) in the IR, and a DC IR-drop solver checks every rail against them. It treats pads and pours as a rasterised sheet, tracks as exact resistors and vias as barrel resistors, and also checks IPC-2221 current limits \citep{ipc2221}, regulator hot loops and plane splits.
+
+%=====================================================================
+\section{System}
+\label{sec:system}
+
+\paragraph{Flow.}
+A session follows the playbook (Appendix~\ref{app:playbook}):
+\begin{enumerate}[leftmargin=*,nosep]
+\item Capture requirements and parts: \tool{project\_open}, \tool{part\_search}, \tool{pin\_query}.
+\item Build the circuit: \tool{block\_add} and \tool{ir\_edit}.
+\item Gate 1, \tool{schematic\_build}: hierarchical sheets, ERC, netlist parity.
+\item Rules and floorplan: \tool{board\_setup} and constraints.
+\item \tool{place}, then look at \tool{render\_view}.
+\item \tool{route}, then pours and \tool{drc}.
+\item Close the last connections, tune lengths, add power copper.
+\item Gate 3: \tool{expert\_review}.
+\item \tool{export\_fab} and \tool{publish}.
+\end{enumerate}
+
+\paragraph{Placement.}
+Connectors are anchored to their edges. Parts with tight \texttt{near} constraints become \emph{rigid cluster macros} around a hub: a buck IC with its inductor and capacitors, or an SoC with its decoupling. Simulated annealing optimises wire length, constraint misses, overlap and region containment, followed by legalisation and legal-only refinement. Placement is double-sided: the LLM grants bottom-side permission per part class, and the placer then puts 0402 decoupling under a QFN pin ring, between the thermal vias.
+
+\paragraph{Routing.}
+Our router, \emph{hroute} (C++), searches a 0.05\,mm grid with weighted A* over (cell, arrival-direction) states. It allows only 45$^\circ$ geometry and charges costs for bends, vias, wrong-direction travel and proximity, which makes its output look hand-drawn. It completes with negotiated congestion \citep{mcmurchie1995pathfinder}, necks tracks down inside fine-pitch pin fields, and routes differential pairs as one coupled centre-line offset into P and N tracks. In the \emph{hybrid} mode, hroute lays out the LLM's critical nets (crystal, switch nodes, input rails, pairs) and locks them; Freerouting then routes the bulk around them.
+
+\paragraph{Repair loop.}
+After routing, KiCad DRC locates every error and unconnected item. Each repair variant rips up copper of the offending nets within a radius of the error points, re-routes, and is scored by real KiCad DRC in its own sandbox. Up to 32 variants run concurrently, and the best is kept only if it improves the board.
+
+%=====================================================================
+\section{Demonstrations}
+\label{sec:demos}
+
+\subsection{Demo 1: a power module in 14 calls}
+Given ``5\,V to 3.3\,V, 1\,A buck module with a 4-pin header'', the agent issues 14 tool calls (Listing~\ref{lst:quick}, Appendix~\ref{app:quick}). It adds a buck reference block and an LED, writes one \tool{ir\_edit} batch (header, power netclass, edge constraint, ground plane), then builds the schematic, sets up a 30$\times$20\,mm 4-layer board, places, routes, pours and verifies. The session takes 25\,s of server time and returns about 3.3\,KB of text (roughly 825 tokens). The result has ERC 0 and DRC 0 errors and 0 unconnected; the 18 remaining DRC warnings are silkscreen overlaps. The intent the LLM supplied fits on one screen: the circuit, one netclass and two constraints.
+
+\subsection{Demo 2: a Linux single-board computer}
+\label{sec:rv1106}
+The agent designed \emph{LP-1106}, a board built around a Rockchip RV1106G3 SoC (Cortex-A7 with a 1-TOPS NPU and 256\,MB DDR3L in package). It has USB-C power and USB2 OTG, 10/100 Ethernet through a MagJack, four buck regulators with RC sequencing, SPI-NAND boot, microSD, a 2-lane MIPI-CSI camera connector, a debug UART and a 2$\times$10 GPIO header. The board has 130 components, 89 nets and 105 constraints on 4 layers in 65$\times$50\,mm (Figure~\ref{fig:rv1106}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.49\columnwidth]{figs/rv1106_3d_top.png}\hfill
+\includegraphics[width=0.49\columnwidth]{figs/rv1106_layout.png}
+\caption{Demo 2, LP-1106 (RV1106 SBC). Left: 3-D render. Right: layout (red top, olive In2, blue bottom; hatched parts on the bottom side). Every part position and track was produced by the engines; the LLM wrote no coordinates.}
+\label{fig:rv1106}
+\end{figure}
+
+\begin{figure}[t]
+\begin{lstlisting}
+pin_query(target="RV1106G3", pattern="FSPI*")
+-> {"matches":["39:EMMC_D3/FSPI_D3/GPIO4_A6_u",
+   "41:EMMC_D0/FSPI_D0/GPIO4_A4_u", ...,
+   "48:EMMC_CLK/FSPI_CLK/GPIO4_B1_d"],"n":6}
+block_add("usb_c_sink", {block:"power",
+   vbus:"VBUS", dp:"USB_DP", dm:"USB_DM", esd:true})
+ir_edit([{op:"add_part", part:"D_SOD123F",
+   block:"power", conn:{A:"VBUS", K:"VSYS"}}, ...])
+design_review()
+-> {"findings":[{"sev":"warn","rule":"escape",
+   "msg":"netclass PWR (track 0.25, clearance 0.1)
+    cannot escape U10 pin pitch 0.35 mm (needs
+    0.35); e.g. net VDD_0V9"},
+   {"sev":"warn","rule":"ir_drop","msg":"VCC_DDR:
+    38 mV (2.8 %) DC drop at U10.50 for 0.5 A; widen
+    the feed or add a pour/plane region from L2.2
+    to the loads"}, ...]}
+\end{lstlisting}
+\caption{Excerpts of real calls and responses in Demo 2. Pins are queried by datasheet function, circuits are added as reference blocks, and every review finding names its cause and an intent-level fix.}
+\label{fig:walk}
+\end{figure}
+
+\begin{table*}[t]
+\centering\small
+\begin{tabular}{lp{8.6cm}rrr}
+\toprule
+Run & What changed & Unrouted (FR) & DRC err. & Unconn. \\
+\midrule
+07 & first route, single core & $\approx$250 & -- & -- \\
+09 & padstack-name collision fixed (opaque ids) & 65 & 131 & 65 \\
+10 & route 12 placements in parallel, plane fanout & 35 & 17 & 35 \\
+12 & footprint keepouts exported, USB class fits pitch, VSYS split plane & 19 & 7 & 22 \\
+13 & footprint-zone transform fix, outer GND pours, combined candidate cost & 5 & 0 & 7 \\
+14 & rigid cluster macros (placement score 5{,}772 $\rightarrow$ 3{,}634) & 18 & 0 & 19 \\
+16 & LLM makes ETH/CSI classes escapable at 0.35\,mm pitch & 2 & 0 & 4 \\
+17--18 & LLM adds fuse + header rail; complete mode; \tool{connect\_pads} & 0 & 0 & 0 \\
+\bottomrule
+\end{tabular}
+\caption{Convergence of Demo 2's first version across engine fixes (rows 07--14) and LLM intent changes (16--18).}
+\label{tab:convergence}
+\end{table*}
+
+\paragraph{Diagnostics turn into intent.}
+Figure~\ref{fig:walk} shows the interaction style. The value of D1--D3 shows in how the board converged (Table~\ref{tab:convergence}): early runs were fixed in the engines, later ones by the LLM's intent. Each blocking problem was reported as a diagnostic, and the LLM answered with an intent-level fix rather than geometry (Table~\ref{tab:loop}). For example, \tool{design\_review} reported that the Ethernet and camera netclasses could not escape the SoC's 0.35\,mm pin pitch. The LLM shrank the classes' clearance in one \tool{ir\_edit}, and unrouted connections fell from 19 to 2. When a long supply run to the GPIO header proved unroutable, the LLM changed the \emph{design}: it added a resettable fuse and a separate header rail.
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{p{2.55cm}p{2.45cm}p{1.75cm}}
+\toprule
+Diagnostic (tool) & LLM's intent-level fix & Effect \\
+\midrule
+Netclass cannot escape 0.35\,mm pitch (\tool{design\_review}) & shrink ETH/CSI clearance (\tool{ir\_edit}) & unrouted 19 $\rightarrow$ 2 \\
+Header supply unroutable (\tool{drc}) & add fuse + separate rail & unconnected $\rightarrow$ 0 \\
+Crystal 11\,mm from XIN (\tool{design\_review}) & allow bottom side for crystal network & $<$4\,mm \\
+Decoupling 2.8--5.5\,mm from pins & \texttt{side:any} for SoC passives & excess 27.1 $\rightarrow$ 8.7\,mm \\
+Pair legs with unequal vias (\tool{expert\_review}) & rip up pair, re-route as critical & vias 0/1 $\rightarrow$ 1/1 \\
+VBUS carried by traces only (power review) & \tool{power\_copper} pours & drop 33 $\rightarrow$ 24.5\,mV \\
+\bottomrule
+\end{tabular}
+\caption{Demo 2: each diagnostic was answered with intent, never coordinates.}
+\label{tab:loop}
+\end{table}
+
+\paragraph{Outcome.}
+The board has ERC 0 errors and warnings with netlist parity, and DRC 0 errors, 0 warnings, 0 unconnected and 0 parity issues. Pours cover 57/83/62/74\% of the four copper layers. All five differential pairs have equal via counts on both legs, with skew of 0.09--0.99\,mm after 45$^\circ$-mitred serpentine tuning. Against the original 15-check gate it graded \emph{expert} (15/15). Table~\ref{tab:versions} compares the first complete version (single-sided, autorouter only) with the final one. The \tool{run\_script} escape hatch, which allows arbitrary code, was used 0 times.
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrr}
+\toprule
+ & v1 & final \\
+\midrule
+Parts on bottom side & 0 & 37 \\
+Placement-constraint excess (mm) & 27.1 & 8.7 \\
+Crystal to SoC XIN (mm) & 11.1 & $<$4 \\
+Worst diff-pair skew (mm) & 9.8 & 0.99 \\
+Pairs with equal layer changes & -- & 5/5 \\
+DRC errors / unconnected & 0 / 0 & 0 / 0 \\
+DRC warnings & 401 & 0 \\
+VBUS IR drop at 1.5\,A (mV) & 33 & 24.5 \\
+\tool{expert\_review}, original 15 checks & -- & 15/15 \\
+\tool{expert\_review}, extended 18 checks & -- & 15/18 \\
+\bottomrule
+\end{tabular}
+\caption{Demo 2, first complete version vs.\ final board.}
+\label{tab:versions}
+\end{table}
+
+\subsection{Demo 3: what DRC cannot see}
+\label{sec:power}
+The DRC-clean board above still carried VBUS on 0.4\,mm traces through single vias. Once the LLM added rail budgets (7 rails, e.g.\ VBUS 5\,V/1.5\,A, VDD\_0V9 0.9\,V/1.0\,A), the DC solver reported per-rail drops, and \tool{power\_copper} widened feeds as far as clearance allowed and added local pours with vias to the inner power plane (Table~\ref{tab:rails}). DRC stayed at 0/0/0/0 throughout.
+
+We then extended \tool{expert\_review} with three checks for what DRC cannot see. The same DRC-clean board drops from \emph{expert} to \emph{needs\_work} (15/18):
+\begin{itemize}[leftmargin=*,nosep]
+\item \textbf{Power integrity:} five auxiliary rails lack budgets; VBUS carries 1.5\,A in a 0.4\,mm segment, above its IPC-2221 limit of 1.23\,A; single vias carry 0.67--1.0\,A against a $\sim$0.62\,A rating.
+\item \textbf{Plane integrity:} one USB leg crosses a split in the inner power plane.
+\item \textbf{Pair coupling:} four of five pairs are length-matched but run side by side for under 25\% of their length.
+\end{itemize}
+The last two need placement-level changes (corridor reservation), which we report as open rather than hide. The general lesson is that a verifier-driven agent is only as good as its verifiers; each new check turned an invisible defect into an actionable diagnostic.
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrr}
+\toprule
+Rail & V & A & before (mV) & after (mV) \\
+\midrule
+VBUS & 5.0 & 1.5 & 33.0 & 24.5 \\
+VSYS & 4.7 & 1.5 & 39.0 & 34.4 \\
+VDD\_0V9 (core) & 0.9 & 1.0 & 10.4 & 8.3 \\
+VCC\_DDR & 1.35 & 0.5 & 42.6 & 38.2 \\
+VCC\_3V3 & 3.3 & 0.8 & 25.0 & 20.7 \\
+\bottomrule
+\end{tabular}
+\caption{Demo 3: worst-case DC drop per rail before and after \tool{power\_copper}. All rails are within 2\% of nominal except VCC\_DDR (2.8\%, within the DDR3L $\pm$5\% budget).}
+\label{tab:rails}
+\end{table}
+
+\subsection{Demo 4: benchmark-scale routing (PCBWorld)}
+\label{sec:pcbworld}
+To test whether verification-driven repair generalises beyond one board, we ported \sys{}'s repair loop to PCBWorld, a routing benchmark of real open-source KiCad boards whose test splits hold 10 unseen boards each, scored by the benchmark's own evaluator. \emph{Clean pass} means every connection is routed and DRC reports no error. The loop runs up to 4 rounds; each round tries 6 variants combining a rip-up radius (offending nets only, or 1--10\,mm around errors) with a Freerouting cost profile, keeping the best by KiCad DRC.
+
+We start the loop from each baseline's own output (Table~\ref{tab:pcbworld}). The baselines are a scripted expert, Freerouting at its default 10 passes, an RL routing policy (RR-Gen), RR-Gen with a grid-A* finisher, a behaviour-cloned policy, and a portfolio of grid-A* variants. Repair lifts every baseline to 0.70--0.80 on the hardest split (D3-C) and 0.90--1.00 on D3-B. The two D3-C boards that no method solves are a densely packed watch board and a board whose reference routing relied on copper pours that the benchmark removes.
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{D3-C (hard)} & \multicolumn{2}{c}{D3-B} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Starting point & base & +repair & base & +repair \\
+\midrule
+Scripted expert & 0.00 & 0.70 & 0.60 & 0.90 \\
+Freerouting (10 passes) & 0.20 & 0.80 & 0.80 & 0.90 \\
+RR-Gen (RL) & 0.10 & 0.80 & 0.80 & \textbf{1.00} \\
+RR-Gen + A* finisher & 0.10 & 0.80 & 0.80 & \textbf{1.00} \\
+Behaviour cloning & 0.00 & 0.80 & 0.50 & 0.90 \\
+Grid-A* portfolio & 0.70 & 0.80 & 0.70 & 0.90 \\
+\bottomrule
+\end{tabular}
+\caption{Demo 4: clean-pass rate on PCBWorld (10 held-out boards per split), before and after the verification-driven repair loop.}
+\label{tab:pcbworld}
+\end{table}
+
+%=====================================================================
+\section{At Which Level Should the LLM Act?}
+\label{sec:granularity}
+
+D1 is the central bet of this work, so we tested it directly on the LP-1106 board at three levels of granularity. We used a decision-specialised commercial LLM (gemini-decision-1), so the result does not depend on the agent that designed the board (Table~\ref{tab:granularity}).
+
+\paragraph{Intent level.} The model labels which of the board's 88 nets are \emph{critical}: crystal, switch nodes, input rails, pairs, and nets with length targets. Ground truth comes from the playbook's rule. With a one-paragraph rubric it reaches F1 0.87 (AUROC 0.98); without the rubric, F1 0.72.
+
+\paragraph{Decision level.} We rip 24 signal units (5 differential pairs plus flash, SD-card and camera nets) out of the finished board and re-route them one at a time. At each step a chooser picks the next unit and one of about 6 router alternatives. The LLM agrees with the engine's own heuristic on 75\% of choices (random: 62\%) and finishes with 19 unconnected units against 20 for the heuristic and 22 for random. It matches the heuristic but does not beat it.
+
+\paragraph{Geometry level.} The LLM routes 19 single-ended nets move by move. At each step it picks one of the legal moves enumerated from a clearance grid (8 directions $\times$ 4 lengths, a via, a finish move, or undo), optionally seeing a rendered crop of the board. It completes 4 of 19 nets after 1{,}190 calls and 634k input tokens, with 50 right-angle corners; images did not help (3/19). The router completes 6 of 19 in the same setting with no calls, and greedy stepping completes 1.
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llrr}
+\toprule
+Level & Chooser & Calls & Outcome \\
+\midrule
+\multirow{2}{*}{Intent} & LLM + rubric & 1 & F1 \textbf{0.87} \\
+ & LLM, plain & 1 & F1 0.72 \\
+\midrule
+\multirow{3}{*}{Decision} & engine heuristic & 0 & 20 unconn. \\
+ & random & 0 & 22 unconn. \\
+ & LLM + rubric & 34 & 19 unconn. \\
+\midrule
+\multirow{4}{*}{Geometry} & greedy & 0 & 1/19 nets \\
+ & LLM (text) & 1{,}190 & 4/19 nets \\
+ & LLM (text+image) & 734 & 3/19 nets \\
+ & router (hroute) & 0 & \textbf{6/19} nets \\
+\bottomrule
+\end{tabular}
+\caption{The same model acting at three levels on the LP-1106 board. It is accurate at the intent level, matches a heuristic at the decision level, and is expensive and weak at the geometry level (634k input tokens for 4 nets).}
+\label{tab:granularity}
+\end{table}
+
+The pattern supports D1. The LLM's comparative advantage is judgement that needs world knowledge (\emph{which nets matter and why}). Geometric search is better left to engines, which are cheaper and more reliable.
+
+%=====================================================================
+\section{Interface Efficiency}
+\label{sec:efficiency}
+
+The main LP-1106 session issued 394 tool calls over all versions (Table~\ref{tab:calls}). Server time totalled 6.1\,h, dominated by routing (60\%) and placement (22\%), which run in parallel on 80 cores. The LLM's token cost is small: the 324 calls without images returned 219\,KB of text in total, a median of 317 bytes per call. The 18 \tool{ir\_edit} batches carried 126 edit operations, and none failed silently. The first complete board (v1) needed 156 calls and about 20k tokens of text responses.
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrr}
+\toprule
+Tool & Calls & Server s & Resp.\ bytes \\
+\midrule
+\tool{route} & 25 & 13{,}088 & 438{,}963$^\dagger$ \\
+\tool{place} & 11 & 4{,}726 & 581{,}054$^\dagger$ \\
+\tool{copper} & 72 & 3{,}463 & 5{,}302 \\
+\tool{drc} & 41 & 200 & 69{,}010 \\
+\tool{design\_review} & 21 & 23 & 46{,}915 \\
+\tool{ir\_edit} & 18 & 9 & 2{,}127 \\
+\tool{render\_view} & 29 & 23 & images \\
+\tool{expert\_review} & 5 & 74 & images$^\dagger$ \\
+other 13 tools & 172 & 243 & 86{,}000 \\
+\midrule
+total & 394 & 21{,}849 & median 317 B \\
+\bottomrule
+\end{tabular}
+\caption{Tool calls in the LP-1106 session. $^\dagger$Includes returned renders. \tool{run\_script} (arbitrary code) was used 0 times.}
+\label{tab:calls}
+\end{table}
+
+%=====================================================================
+\section{Discussion}
+
+\paragraph{What made the difference.}
+The decisive factors were not the size of the tool surface. They were:
+\begin{itemize}[leftmargin=*,nosep]
+\item \textbf{Correct geometry interchange.} A Freerouting padstack-name collision turned every 0.35\,mm pad into a 0.7\,mm blob and produced 208 phantom violations. Fixing it took unrouted connections from about 250 to 65 (Appendix~\ref{app:bugs}).
+\item \textbf{Verification by the real EDA tool,} not by our own approximations.
+\item \textbf{Design-rule knowledge inside the loop,} such as the pin-escape feasibility check.
+\item \textbf{Parallel compute spent on diverse candidates.}
+\end{itemize}
+Each of these is invisible to an agent that only sees drawing primitives.
+
+\paragraph{Why not train the router end to end?}
+Learned routers on PCBWorld reach 0.00--0.10 clean pass on D3-C, but the same outputs repaired by a verifier-driven search reach 0.80 (Table~\ref{tab:pcbworld}). Exact feasibility is a property that checkers can verify and searches can enforce. Learning is better spent on the judgement that produces good inputs to that search.
+
+%=====================================================================
+\section{Conclusion}
+An LLM agent can design a manufacturable, 130-part, 4-layer board when its interface lets it decide intent and leaves geometry to engines and verification to the EDA tool. The principle carries over to other domains where an LLM's actions must satisfy exact, checkable constraints: give the model decisions and verdicts, not coordinates.
+
+%=====================================================================
+\section*{Limitations}
+\begin{itemize}[leftmargin=*,nosep]
+\item \textbf{Evidence breadth.} The end-to-end study covers two boards designed with one agent; the granularity study uses one board and one model. The routing benchmark uses 10 boards per split.
+\item \textbf{Simulation coverage.} We perform no signal-integrity, impedance-field or thermal simulation, and our DC IR-drop model is conservative (fixed copper weights).
+\item \textbf{Differential pairs.} Although every pair on LP-1106 has equal layer changes and matched length, only some legs run fully coupled; corridor reservation before placement is future work.
+\item \textbf{Footprint verification.} Footprints generated from datasheet drawings (the QFN-128) must be verified by a human before fabrication, and I/O voltage domains and regulator choices still need human electrical review.
+\item \textbf{Manufacturing.} The board was not fabricated; correctness is established by KiCad's checks and our reviews, not by bring-up.
+\item \textbf{Compute.} The flow assumes many CPU cores; a 130-part board takes about 1--1.5\,h on 80 cores.
+\end{itemize}
+
+\section*{Ethics Statement}
+\sys{} could lower the barrier to producing electronics, including by non-experts; we therefore make human review of footprints, voltage domains and safety-relevant power design an explicit step of the playbook, and the review tools report rather than hide remaining risks. All boards in PCBWorld come from open-source projects. \emph{Use of AI assistants:} the board designs were produced by an LLM agent (Claude) through \sys{}, which is the subject of this study; an AI assistant also helped draft and edit this paper, and all claims and numbers were checked by the authors against logged runs.
+
+\bibliography{custom}
+
+%=====================================================================
+\appendix
+
+
+\section{Tool Catalogue}
+\label{app:tools}
+
+\begin{table*}[t]
+\centering\small
+\begin{tabular}{p{2.6cm}p{12.3cm}}
+\toprule
+Group & Tools (arguments are decisions; results are digests) \\
+\midrule
+Project & \tool{project\_open} (create with requirements), \tool{project\_status} \\
+Parts \& knowledge & \tool{part\_search}, \tool{part\_info}, \tool{pin\_query} (number, name, mux function, glob) \\
+Circuit & \tool{blocks\_list}, \tool{block\_add} (buck, decoupling, crystal, USB-C sink, LED, button, \dots), \tool{ir\_edit} (atomic batch: parts, nets, netclasses, constraints), \tool{netlist\_view} \\
+Schematic & \tool{schematic\_build} (hierarchical sheets, ERC, netlist parity) \\
+Board & \tool{board\_setup} (outline, stackup, fab preset, holes) \\
+Placement & \tool{place} (parallel annealing portfolio, macros, double-sided), \tool{place\_part}, \tool{move} \\
+Routing & \tool{route} (hybrid / hroute / Freerouting portfolio; \texttt{mode=complete}), \tool{connect\_pads}, \tool{tune\_lengths} \\
+Copper & \tool{zones}, \tool{copper} (restitch, stitch\_islands, repair, ripup, smooth, min\_width, dangling\_vias, dedupe), \tool{power\_copper} (widen, pours) \\
+Verification & \tool{drc}, \tool{design\_review} (escape feasibility, decoupling distance, pairs, IR drop, current), \tool{expert\_review} (18-check gate + renders) \\
+Output & \tool{render\_view}, \tool{export\_fab}, \tool{publish} \\
+Interop \& escape & \tool{sync\_from\_kicad}, \tool{ipc\_sync}, \tool{run\_script} (logged as a capability gap) \\
+\bottomrule
+\end{tabular}
+\caption{The 29 MCP tools of \sys{}.}
+\label{tab:tools}
+\end{table*}
+
+\section{Demo 1: Complete Tool-Call Script}
+\label{app:quick}
+
+\begin{lstlisting}[caption={All 14 calls of Demo 1 (power module). Note the absence of coordinates.},label={lst:quick}]
+project_open(path="designs/quickstart", create=true, name="quickstart",
+  description="5 V -> 3.3 V buck module with a 4-pin header",
+  requirements=["VIN 5 V", "3.3 V 1 A"])
+block_add("buck_tlv62569", {block:"power", vin:"VIN", vout_net:"3V3", vout:3.3})
+block_add("led", {block:"power", net:"3V3", color:"green", r:"2.2k"})
+ir_edit([
+  {op:"add_part", part:"HDR_1x4", block:"io", conn:{1:"VIN",2:"GND",3:"3V3",4:"GND"}},
+  {op:"netclass", name:"PWR", track:0.4, clearance:0.2, nets:["VIN","3V3","*_SW"], current_a:1.0},
+  {op:"constraint", kind:"edge", ref:"J1", side:"left"},
+  {op:"constraint", kind:"plane", net:"GND", layer:"In1.Cu"}])
+schematic_build()
+board_setup(width=30, height=20, layers=4, corner_r=1.0)
+place(seeds=16, effort=0.5)
+route(engine="hybrid", candidates=4, profiles=["human"], critical_nets=["*_SW","VIN"])
+zones(gnd_pour_outer=true)
+copper(action="restitch", net="GND", pitch=2.5)
+drc()
+design_review()
+export_fab()
+render_view(kind="3d", side="top")
+\end{lstlisting}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.8\columnwidth]{figs/quickstart_3d.png}
+\caption{Demo 1 result: 30$\times$20\,mm 3.3\,V buck module, DRC 0 errors / 0 unconnected.}
+\label{fig:quick}
+\end{figure}
+
+\section{Demo 2: Example Calls and Responses}
+\label{app:responses}
+
+Listing~\ref{lst:escape} shows the intent-level fix for the pin-escape diagnostic, and Listing~\ref{lst:expert} the final quality gate's response (abridged).
+
+\begin{lstlisting}[caption={The LLM's response to an escape-feasibility error: change the rule, not the geometry.},label={lst:escape}]
+ir_edit([
+ {op:"netclass", name:"ETH", track:0.2, clearance:0.1, nets:["ETH_TX*","ETH_RX*"],
+  diff_width:0.2, diff_gap:0.15},
+ {op:"netclass", name:"CSI", track:0.15, clearance:0.1, nets:["CSI_*"],
+  diff_width:0.15, diff_gap:0.15},
+ {op:"note", text:"0.35 mm pin pitch: a pair class needs track+2*clearance<=0.35
+   to escape; router necks down at the pins."}])
+-> {"applied":3,"summary":["nc:ETH","nc:CSI","note"],"components":129,"nets":88}
+route(candidates=16, timeout_s=900, fanout_planes=true)
+-> {"ok":true,"best_cand":3,"fr_unrouted":2,"tracks":821,"vias":247,
+    "candidates":[{"cand":0,"fr_unrouted":15,...},{"cand":1,"fr_unrouted":29,...},...]}
+\end{lstlisting}
+
+\begin{lstlisting}[caption={\texttt{expert\_review} response with the original 15-check gate (v3.1, abridged). Near-misses are reported, not hidden.},label={lst:expert}]
+{"grade":"expert",
+ "passed":["erc_clean","drc_clean","drc_zero_warnings","design_review_no_errors",
+   "diffpair_via_symmetry","diffpair_skew_in_tolerance","pours_all_layers",
+   "ground_stitching","no_acute_corners","mostly_45_degree_routing","fiducials",
+   "mounting_holes","test_points_on_rails","connector_labels","board_title_rev"],
+ "failed":[],
+ "notes":[{"near_misses":["C4 is 1.9 mm from U2.VIN (max 1.5)",
+            "L1 is 2.2 mm from U2.SW (max 2.0)", ...],
+           "judge":"decoupling/crystal/inductor distance; tighten regions or side:any"}],
+ "metrics":{"drc":{"errors":0,"warnings":0,"unconnected":0,"parity":0},
+   "pour_coverage":{"F.Cu":0.571,"In1.Cu":0.832,"In2.Cu":0.624,"B.Cu":0.738},
+   "corners":{"corners":1038,"right_angle":18,"acute":0},"vias":374,"tracks":1103},
+ "visual_checklist":["3D top/bottom: every connector faces its board edge", ...]}
+\end{lstlisting}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.32\textwidth]{figs/rv1106_pours.png}\hfill
+\includegraphics[width=0.32\textwidth]{figs/rv1106_tuning.png}\hfill
+\includegraphics[width=0.32\textwidth]{figs/rv1106_layout_v1.png}
+\caption{Demo 2 details. Left: copper pours on all four layers (GND on outer layers and In1; 3V3, 0V9 and VSYS on In2). Middle: 45$^\circ$-mitred serpentines length-matching the camera pairs. Right: the first version (single-sided, autorouter only), for comparison with Figure~\ref{fig:rv1106}.}
+\label{fig:rv1106more}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.49\textwidth]{figs/rv1106_sch_power.png}\hfill
+\includegraphics[width=0.49\textwidth]{figs/rv1106_3d_bottom.png}
+\caption{Demo 2. Left: generated power sheet (four bucks with E96 dividers, USB-C sink, ESD), one of nine hierarchical sheets; ERC 0. Right: bottom side, with decoupling and the crystal network under the SoC.}
+\label{fig:rv1106sch}
+\end{figure*}
+
+\section{Convergence and Dogfooding Fixes}
+\label{app:bugs}
+
+
+
+Table~\ref{tab:convergence} shows how the first version converged. Dogfooding exposed 17 defects that were fixed in the engines rather than worked around by the agent. Among them:
+\begin{itemize}[leftmargin=*,nosep]
+\item Freerouting mis-resolving padstack names that differ only in their digits.
+\item Footprint zones stored in absolute coordinates, which copied a keepout to the board origin.
+\item Neck-down below the fabricator's minimum width.
+\item Zone fills written only into DRC's working copy, so saved boards showed no pours.
+\item A float comparison in the router's priority queue that made whole regions unreachable.
+\item Duplicated copper from Freerouting's completion mode, which corrupted length tuning.
+\end{itemize}
+Each fix came with a regression test or a new review rule.
+
+\section{Agent Playbook (Summary)}
+\label{app:playbook}
+
+The server ships a playbook (\texttt{AGENTS.md}) that any MCP agent reads before its first call; a condensed version is sent as MCP server instructions.
+\begin{enumerate}[leftmargin=*,nosep]
+\item Contract: intent from the LLM, geometry from engines, verdicts from KiCad.
+\item Requirements first; never invent pin numbers; check I/O voltage domains.
+\item Capture the circuit with reference blocks and atomic \tool{ir\_edit}; pass Gate 1 (ERC 0 with parity).
+\item Set netclasses that satisfy the pin-escape rule ($\mathrm{track}+\mathrm{clearance}\leq\mathrm{pitch}$), plane strategy and fab rules.
+\item Set floorplan intent (edges, regions, \texttt{near}, side permissions); place a portfolio; look at the render.
+\item Route critical-first in hybrid mode.
+\item Close the board systematically: minimum width, repair, complete, dangling vias.
+\item Finish in order: smooth, tune lengths, restitch, stitch islands, dangling vias, schematic, DRC.
+\item Budget rails and resolve power-review findings.
+\item Pass Gate 3 (\tool{expert\_review}), then export and publish.
+\end{enumerate}
+
+\end{document}
